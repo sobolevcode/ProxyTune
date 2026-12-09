@@ -7,7 +7,7 @@
 Мультипротокольный системный VPN-клиент для телевизоров LG на базе webOS (4.0–26) с управлением со смартфона. Работает напрямую на уровне системы ТВ без промежуточных прослоек вроде `tun2socks`.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/sobolevcode/sobolevcode.github.io/refs/heads/main/image/xray2.0.png" alt="ProxyTune Preview" width="600">
+  <img src="https://raw.githubusercontent.com/sobolevcode/sobolevcode.github.io/refs/heads/main/image/251.png" alt="ProxyTune Preview" width="600">
 </p>
 
 > [!WARNING]
