@@ -9,7 +9,6 @@ body {
     min-height: 100vh;
     font-family: Inter, SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif;
     -webkit-tap-highlight-color: transparent;
-    /* Плавный переход при смене темы */
     transition: background-color 0.3s ease;
 }
 
@@ -388,6 +387,7 @@ body {
 .diag-btn { 
     width: 100%; 
     height: 68px;
+    padding: 0 16px;
     background: #0c141d;
     color: #cfd8e3; 
     border: none; 
@@ -409,6 +409,7 @@ body {
     color: #3dd9b8;
     width: 20px; 
     height: 20px;
+    flex-shrink: 0;
 }
 
 #diagLogText { 
@@ -770,14 +771,13 @@ body.light-theme .action-icon {
     color: #475569;
 }
 
-body.light-theme .close-btn { color: #0f172a; }
+body.light-theme .close-btn,
+body.light-theme .icon-btn.close-icon { color: #0f172a; }
 body.light-theme .server-item-modal { background: rgba(0,0,0,0.03); border: 1px solid transparent; }
 body.light-theme .server-item-modal:active { background: rgba(0,0,0,0.06); }
 body.light-theme .modal-header-modern { border-bottom: 1px solid rgba(0,0,0,0.08); }
 
-/* Кнопки переключения темы и языка в светлой теме */
-body.light-theme #themeToggle,
-body.light-theme #langToggle {
+body.light-theme #themeToggle {
     background: #ffffff !important;
     color: #0f172a !important;
     border: 1px solid rgba(0,0,0,0.1);
@@ -801,7 +801,7 @@ body.light-theme .power-btn::after { border-color: rgba(0,0,0,0.03); }
     justify-content: center;
     gap: 10px;
     text-align: center;
-    padding: 0 16px; /* Не даст тексту прижаться к краям */
+    padding: 0 16px;
     margin-top: 15px;
     margin-bottom: 10px;
     background-color: transparent;
@@ -817,7 +817,6 @@ body.light-theme .power-btn::after { border-color: rgba(0,0,0,0.03); }
     background-color: rgba(255, 255, 255, 0.05);
 }
 
-/* Для светлой темы */
 body.light-theme #importFileBtn {
     background-color: transparent !important;
     border: 1px solid rgba(0, 0, 0, 0.15) !important;
@@ -826,4 +825,414 @@ body.light-theme #importFileBtn {
 
 body.light-theme #importFileBtn:active {
     background-color: rgba(0, 0, 0, 0.05) !important;
+}
+
+/* ==================== МОДАЛКА РФ-СЕРВИСОВ И ДОМЕНОВ ==================== */
+.split-trigger-badge {
+    margin-left: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.16);
+    color: #94a3b8;
+    letter-spacing: 0.4px;
+    flex-shrink: 0;
+}
+
+.split-trigger-badge.on {
+    background: rgba(61, 217, 184, 0.16);
+    color: #3dd9b8;
+}
+
+#splitModal.modal-overlay {
+    padding: 0;
+}
+
+#splitModal .modal-content {
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    max-height: 100vh !important;
+    max-height: 100dvh !important;
+    border-radius: 0;
+    border: none;
+    background: #0b131d;
+    box-shadow: none;
+    overflow: hidden !important;
+}
+
+#splitModal .modal-header-modern {
+    padding-top: calc(16px + env(safe-area-inset-top));
+    flex-shrink: 0;
+}
+
+#splitModal .modal-body {
+    flex: 1;
+    padding: 14px 16px calc(28px + env(safe-area-inset-bottom));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.split-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    margin-bottom: 14px;
+    text-align: left;
+}
+
+.split-status-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #f1f5f9;
+}
+
+.split-status-sub {
+    font-size: 12px;
+    color: #94a3b8;
+    margin-top: 2px;
+    line-height: 1.35;
+}
+
+.split-switch {
+    position: relative;
+    display: inline-block;
+    width: 44px;
+    height: 24px;
+    flex-shrink: 0;
+}
+
+.split-switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.split-slider {
+    position: absolute;
+    cursor: pointer;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: #252b34;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    transition: 0.2s;
+}
+
+.split-slider:before {
+    position: absolute;
+    content: "";
+    height: 18px;
+    width: 18px;
+    left: 2px;
+    bottom: 2px;
+    background: #94a3b8;
+    border-radius: 50%;
+    transition: 0.2s;
+}
+
+.split-switch input:checked + .split-slider {
+    background: rgba(61, 217, 184, 0.22);
+    border-color: #3dd9b8;
+}
+
+.split-switch input:checked + .split-slider:before {
+    transform: translateX(20px);
+    background: #3dd9b8;
+}
+
+.split-switch.disabled {
+    opacity: 0.45;
+    pointer-events: none;
+}
+
+.split-section-label {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: #94a3b8;
+    text-align: left;
+    margin: 0 0 8px 0;
+}
+
+.split-input-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.split-domain-input {
+    flex: 1;
+    min-width: 0;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 10px 12px;
+    color: #f1f5f9;
+    font-family: inherit;
+    font-size: 14px;
+    outline: none;
+}
+
+.split-domain-input:focus {
+    border-color: #3dd9b8;
+}
+
+.split-add-btn {
+    background: #3dd9b8;
+    color: #0f172a;
+    border: none;
+    border-radius: 10px;
+    padding: 0 14px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 0.15s, opacity 0.15s;
+}
+
+.split-add-btn:active {
+    transform: scale(0.96);
+}
+
+.split-add-btn:disabled {
+    opacity: 0.5;
+}
+
+.split-hint {
+    font-size: 12px;
+    color: #94a3b8;
+    text-align: left;
+    line-height: 1.4;
+    margin-bottom: 12px;
+}
+
+.split-custom-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.split-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(61, 217, 184, 0.12);
+    border: 1px solid rgba(61, 217, 184, 0.28);
+    color: #e2e8f0;
+    padding: 6px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 500;
+    max-width: 100%;
+}
+
+.split-chip-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.split-chip-del {
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    cursor: pointer;
+    font-size: 16px;
+    line-height: 1;
+    padding: 0 2px;
+}
+
+.split-chip-del:hover,
+.split-chip-del:active {
+    color: #ff6b6b;
+}
+
+.split-empty {
+    font-size: 13px;
+    color: #7d8896;
+    text-align: left;
+    padding: 6px 2px;
+}
+
+.split-clear-btn {
+    width: 100%;
+    background: rgba(255, 107, 107, 0.1);
+    border: 1px solid rgba(255, 107, 107, 0.28);
+    color: #ff6b6b;
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    margin-bottom: 14px;
+    transition: transform 0.15s;
+}
+
+.split-clear-btn:active {
+    transform: scale(0.97);
+}
+
+.split-details {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 10px 12px;
+    text-align: left;
+}
+
+.split-details summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    color: #3dd9b8;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.split-details summary::-webkit-details-marker {
+    display: none;
+}
+
+.split-details-sub {
+    font-size: 11px;
+    color: #94a3b8;
+    margin-top: 4px;
+    line-height: 1.4;
+}
+
+.split-groups-wrap {
+    margin-top: 10px;
+}
+
+.split-group-block {
+    margin-bottom: 12px;
+}
+
+.split-group-block:last-child {
+    margin-bottom: 0;
+}
+
+.split-group-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: #cbd5e1;
+    margin-bottom: 6px;
+}
+
+.split-group-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+}
+
+.split-toggle-hint {
+    font-size: 11px;
+    color: #94a3b8;
+    margin-bottom: 10px;
+    line-height: 1.35;
+}
+
+.split-pill {
+    font-size: 12px;
+    padding: 5px 9px;
+    border-radius: 8px;
+    background: rgba(61, 217, 184, 0.1);
+    border: 1px solid rgba(61, 217, 184, 0.28);
+    color: #e2e8f0;
+    font-family: monospace;
+    cursor: pointer;
+    transition: opacity 0.15s, background-color 0.15s, border-color 0.15s, transform 0.1s;
+}
+
+.split-pill:active {
+    transform: scale(0.95);
+}
+
+.split-pill.off {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.08);
+    color: #64748b;
+    opacity: 0.55;
+    text-decoration: line-through;
+}
+
+.split-reset-btn {
+    width: 100%;
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: rgba(61, 217, 184, 0.1);
+    border: 1px solid rgba(61, 217, 184, 0.28);
+    color: #3dd9b8;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.15s;
+}
+
+.split-reset-btn:active {
+    transform: scale(0.97);
+}
+
+/* Светлая тема для модалки РФ-сервисов */
+body.light-theme #splitModal .modal-content {
+    background: #ffffff;
+}
+
+body.light-theme .split-status-row,
+body.light-theme .split-details {
+    background: rgba(15, 23, 42, 0.04);
+    border-color: rgba(15, 23, 42, 0.1);
+}
+
+body.light-theme .split-status-title,
+body.light-theme .split-group-title,
+body.light-theme .split-chip {
+    color: #0f172a;
+}
+
+body.light-theme .split-domain-input {
+    background: #ffffff;
+    border-color: rgba(15, 23, 42, 0.16);
+    color: #0f172a;
+}
+
+body.light-theme .split-slider {
+    background: #cbd5e1;
+    border-color: rgba(15, 23, 42, 0.15);
+}
+
+body.light-theme .split-slider:before {
+    background: #ffffff;
+}
+
+body.light-theme .split-pill {
+    background: rgba(61, 217, 184, 0.14);
+    border-color: rgba(15, 118, 110, 0.25);
+    color: #0f172a;
+}
+
+body.light-theme .split-pill.off {
+    background: rgba(15, 23, 42, 0.04);
+    border-color: rgba(15, 23, 42, 0.1);
+    color: #94a3b8;
+    opacity: 0.6;
+}
+
+body.light-theme .split-reset-btn {
+    color: #0f766e;
+    border-color: rgba(15, 118, 110, 0.3);
 }

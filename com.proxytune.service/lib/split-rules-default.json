@@ -1,0 +1,89 @@
+{
+  "version": "2026.12.05",
+  "groups": [
+    {
+      "id": "tld_ru",
+      "name": "Доменные зоны РФ",
+      "domains": [
+        "domain:ru",
+        "domain:su",
+        "domain:xn--p1ai"
+      ]
+    },
+    {
+      "id": "yandex_kinopoisk",
+      "name": "Яндекс и Кинопоиск (не-.ru)",
+      "domains": [
+        "domain:yandex.net",
+        "domain:yastatic.net",
+        "domain:yastat.net"
+      ]
+    },
+    {
+      "id": "vk_ok",
+      "name": "VK Видео и ОК (не-.ru)",
+      "domains": [
+        "domain:vk.com",
+        "domain:vk.video",
+        "domain:vk-cdn.net",
+        "domain:userapi.com",
+        "domain:vkuser.net",
+        "domain:vkuservideo.net",
+        "domain:vkuservideo.com",
+        "domain:vkuserlive.net",
+        "domain:vkuserlive.com",
+        "domain:vkuseraudio.net",
+        "domain:vkuseraudio.com",
+        "domain:mycdn.me",
+        "domain:vkplay.live"
+      ]
+    },
+    {
+      "id": "cinema_non_ru",
+      "name": "Кинотеатры (не-.ru)",
+      "domains": [
+        "domain:okko.tv",
+        "domain:okko.sport",
+        "domain:okkoapi.tv",
+        "domain:premier.one",
+        "domain:uma.media",
+        "domain:ivi.tv",
+        "domain:more.tv",
+        "domain:restream-media.net",
+        "domain:wink.tv"
+      ]
+    },
+    {
+      "id": "tv_iptv_non_ru",
+      "name": "ТВ, IPTV и медиа (не-.ru)",
+      "domains": [
+        "domain:ren.tv",
+        "domain:russia.tv",
+        "domain:vgtrk.com",
+        "domain:tricolor.tv",
+        "domain:spbtv.com",
+        "domain:smotreshka.tv",
+        "domain:peers.tv",
+        "domain:24h.tv",
+        "domain:beeline.tv",
+        "domain:megafon.tv",
+        "domain:limehd.tv",
+        "domain:zvuk.com",
+        "domain:sber-zvuk.com",
+        "domain:kinescope.io",
+        "domain:kinescopecdn.net",
+        "domain:boomstream.com"
+      ]
+    },
+    {
+      "id": "cdn_non_ru",
+      "name": "Российские видео-CDN (не-.ru)",
+      "domains": [
+        "domain:ngenix.net",
+        "domain:trbcdn.net",
+        "domain:hb.vkcs.cloud",
+        "domain:hb.bizmrg.com"
+      ]
+    }
+  ]
+}

@@ -15,32 +15,36 @@
     <div class="header">
         <div class="logo">
             Proxy<span>Tune</span>
-            <span class="version">v2.4.0</span>
+            <span class="version">v2.5.1</span>
             <span class="feature-badge">Поддержка Amnezia WG, подписок и JSON</span>
         </div>
 
         <div class="header-actions">
-            <!-- Кнопка диагностики -->
+            <!-- Кнопка статуса и логов сети -->
             <button id="btnDiagTop" class="diag-btn-top" tabindex="0" onclick="openDiagnosticsModal(event)" onkeydown="if(event.keyCode === 13 || event.key === 'Enter') { this.click(); event.preventDefault(); }">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <polyline points="4 17 10 11 4 5"></polyline>
                     <line x1="12" y1="19" x2="20" y2="19"></line>
                 </svg>
-                Диагностика сети
+                Статус сети
             </button>
 
-            <!-- 🔥 НОВЫЙ БЛОК: ТУМБЛЕР АВТОЗАПУСКА В ХЕДЕРЕ 🔥 -->
-            <div class="autostart-header-block">
+            <!-- Тумблер раздельного туннелирования (РФ-сервисы напрямую) -->
+            <div id="splitRuBlock" class="autostart-header-block">
+                <span class="autostart-label">РФ-СЕРВИСЫ</span>
+                <label class="switch">
+                    <input type="checkbox" id="splitRuToggle" tabindex="0">
+                    <span class="slider round"></span>
+                </label>
+            </div>
+
+            <!-- Тумблер автозапуска -->
+            <div id="autostartBlock" class="autostart-header-block">
                 <span class="autostart-label">АВТОЗАПУСК</span>
                 <label class="switch">
                     <input type="checkbox" id="autostartToggle" tabindex="0">
                     <span class="slider round"></span>
                 </label>
-            </div>
-
-            <!-- Статус соединения -->
-            <div id="connectionStatus" class="status-badge">
-                Отключено
             </div>
         </div>
     </div>
@@ -52,12 +56,11 @@
             <div class="card about">
                 <h3>О приложении</h3>
                 <p>
-                     <b>ProxyTune</b> — мультипротокольный клиент для webOS. <br>
-                     Поддерживает: <b>AMNEZIA WG (AWG), VLESS, Trojan, Shadowsocks, SOCKS5</b>, а также работу с подписками и <b>.json</b> конфигурациями.
+                     Поддерживает: <b>AmneziaWG (AWG), VLESS, Trojan, Shadowsocks, SOCKS5</b>, а также работу с подписками и <b>.json</b> конфигурациями.
                 </p>
     
                 <p style="margin-top: 12px; color: #3dd9b8; font-weight: 500; font-size: 15px;">
-                     📱 Для управления серверами отсканируйте QR-код камерой телефона или введите IP-адрес в адресную строку браузера.
+                     🔍 Узнать домены нужных приложений для работы мимо VPN (РФ-сервисы) можно с помощью <b>ProxyTune Domain Sniffer</b>.
                 </p>
             </div>
 
@@ -124,16 +127,27 @@
             <div class="server-card">
                 <div class="server-header">
                     Сервер-лист
+                    <span id="tvSlotCounter" class="server-counter">0/16</span>
                 </div>
-                <div id="firstServerItem" class="server-item active" tabindex="0">Ожидание ссылки...</div>
-                <div class="server-item" tabindex="0">Пусто</div>
-                <div class="server-item" tabindex="0">Пусто</div>
-                <div class="server-item" tabindex="0">Пусто</div>
-                <div class="server-item" tabindex="0">Пусто</div>
-                <div class="server-item" tabindex="0">Пусто</div>
-                <div class="server-item" tabindex="0">Пусто</div>
-                <div class="server-item" tabindex="0">Пусто</div>
-                <button class="clear-history" tabindex="0">Очистить всю историю</button>
+                <div class="server-grid">
+                    <div id="firstServerItem" class="server-item full-width" data-slot="0" tabindex="0">Ожидание конфигурации...</div>
+                    <div class="server-item" data-slot="1" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="2" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="3" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="4" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="5" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="6" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="7" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="8" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="9" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="10" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="11" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="12" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="13" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="14" tabindex="0" style="display: none;">Пусто</div>
+                    <div class="server-item" data-slot="15" tabindex="0" style="display: none;">Пусто</div>
+                </div>
+                <button class="clear-history" tabindex="0" style="display: none;">Очистить всю историю</button>
             </div>
 
         </div>
@@ -141,53 +155,158 @@
     </div>
 
     <div id="message" class="footer">
-        Telegram: <span class="footer-link">@sobolevcode</span>
+        Telegram: <span class="footer-link">sobolevcode</span>
         <span style="opacity: 0.35; margin: 0 12px;">•</span>
-        GitHub: <span class="footer-link">sobolevcode/ProxyTune</span>
+        GitHub: <span class="footer-link">sobolevcode</span>
     </div>
 
 </div>
 
-<!-- МОДАЛЬНОЕ ОКНО ПЕРВОГО ЗАПУСКА -->
+<!-- МОДАЛЬНОЕ ОКНО ПЕРВОГО ЗАПУСКА (СЛАЙДЕР 3 ШАГА) -->
 <div id="tvWelcomeModal" class="modal-overlay">
-    <div class="card welcome-card">
-        
-        <div class="welcome-title-wrap">
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="2">
-                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
-                <line x1="12" y1="9" x2="12" y2="13"></line>
-                <line x1="12" y1="17" x2="12.01" y2="17"></line>
-            </svg>
-            <h2>Системные требования и настройки</h2>
-        </div>
-        
-        <p class="welcome-text">
-            Добро пожаловать в <b>ProxyTune</b>! Для корректной работы приложения на вашем телевизоре обязательно требуются:
-        </p>
+    <div class="card welcome-card welcome-slider-card">
 
-        <ul class="welcome-list">
-            <li>Наличие <b>Root-прав</b> на телевизоре.</li>
-            <li>Версия операционной системы <b>webOS 4.0</b> или выше.</li>
-            <li>Так же рекомендую в настройках сети телевизора LG выключите <b>IPv6</b> и настройте сеть вручную — измените <b>Сервер DNS на 1.1.1.1</b></li>
-        </ul>
-
-        <div class="compat-box">
-            <div class="compat-label">ПРОВЕРКА СОВМЕСТИМОСТИ</div>
-            <div class="compat-url">https://cani.rootmy.tv/</div>
-            <div class="compat-hint">(Откройте этот адрес в браузере)</div>
+        <!-- Индикатор шагов -->
+        <div class="welcome-progress">
+            <span id="welcomeStepLabel" class="welcome-step-label">ШАГ 1 ИЗ 3</span>
+            <div class="welcome-dots">
+                <span class="welcome-dot active" data-dot="0"></span>
+                <span class="welcome-dot" data-dot="1"></span>
+                <span class="welcome-dot" data-dot="2"></span>
+            </div>
         </div>
 
-        <button id="welcomeBtn" class="welcome-btn" tabindex="0"
-                onclick="closeTvWelcomeModal()" 
-                onkeydown="if(event.keyCode === 13 || event.key === 'Enter') { event.preventDefault(); closeTvWelcomeModal(); }">
-            Я понял, продолжить (60)
-        </button>
+        <!-- СЛАЙД 1: ТРЕБОВАНИЯ И DNS -->
+        <div class="welcome-slide active" data-slide="0">
+            <div class="welcome-title-wrap">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                    <line x1="12" y1="9" x2="12" y2="13"></line>
+                    <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
+                <h2>Системные требования и настройки</h2>
+            </div>
+
+            <p class="welcome-text">
+                Добро пожаловать в <b>ProxyTune</b>! Для корректной работы приложения на телевизоре потребуются:
+            </p>
+
+            <ul class="welcome-list">
+                <li>Наличие <b>Root-прав</b> на телевизоре.</li>
+                <li>Версия операционной системы <b>webOS 4.0</b> или выше.</li>
+                <li><b>Смена DNS (рекомендуется):</b> в настройках сети ТВ замените DNS вашего провайдера на международный — <b>1.1.1.1</b> или <b>8.8.8.8</b>. Это необходимо для стабильного доступа и просмотра YouTube.</li>
+            </ul>
+
+            <div class="compat-box">
+                <div class="compat-label">ПРОВЕРКА СОВМЕСТИМОСТИ</div>
+                <div class="compat-url">https://cani.rootmy.tv/</div>
+                <div class="compat-hint">Откройте сайт в браузере и введите модель ТВ (например, <b>OLEDC3</b>) — сервис покажет доступные способы получения Root.</div>
+            </div>
+        </div>
+
+        <!-- СЛАЙД 2: УПРАВЛЕНИЕ С ТЕЛЕФОНА -->
+        <div class="welcome-slide" data-slide="1">
+            <div class="welcome-title-wrap">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" class="welcome-icon-mint">
+                    <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+                    <line x1="12" y1="18" x2="12.01" y2="18"></line>
+                </svg>
+                <h2>Управление с телефона</h2>
+            </div>
+
+            <!-- Схематичный макет панели IP и QR -->
+            <div class="mock-net-card">
+                <div class="mock-net-left">
+                    <div class="mock-net-group mock-highlight">
+                        <span class="mock-label">IP АДРЕС</span>
+                        <span class="mock-ip">http://192.168.X.X:8888</span>
+                    </div>
+                    <div class="mock-net-group mock-muted">
+                        <span class="mock-label">СТАТУС</span>
+                        <span class="mock-status"><span class="mock-dot"></span>Остановлен</span>
+                    </div>
+                    <div class="mock-net-group mock-muted" style="margin-right: 0;">
+                        <span class="mock-label">ССЫЛКА</span>
+                        <span class="mock-status">Нет</span>
+                    </div>
+                </div>
+                <div class="mock-qr-col">
+                    <span class="mock-label">ТЕЛЕФОН</span>
+                    <div class="mock-qr-box mock-highlight">
+                        <svg viewBox="0 0 24 24" fill="currentColor" width="44" height="44" aria-hidden="true">
+                            <path d="M3 3h7v7H3V3zm2 2v3h3V5H5zm9-2h7v7h-7V3zm2 2v3h3V5h-3zM3 14h7v7H3v-7zm2 2v3h3v-3H5zm9 0h2v2h-2v-2zm3-2h2v2h-2v-2zm2 3h2v4h-4v-2h2v-2zm-5 2h2v2h-2v-2z"/>
+                        </svg>
+                    </div>
+                </div>
+            </div>
+
+            <ul class="welcome-list">
+                <li>Телефон и телевизор должны быть подключены к <b>одной локальной сети</b> (одному Wi-Fi / роутеру).</li>
+                <li>Чтобы открыть панель управления и добавить серверы, <b>отсканируйте QR-код</b> с главного экрана или <b>введите локальный IP-адрес</b> в адресную строку браузера на телефоне.</li>
+            </ul>
+
+            <div class="welcome-tip">
+                <b>Подсказка:</b> если страница не открывается, временно отключите VPN на самом телефоне.
+            </div>
+        </div>
+
+        <!-- СЛАЙД 3: РФ-СЕРВИСЫ НАПРЯМУЮ -->
+        <div class="welcome-slide" data-slide="2">
+            <div class="welcome-title-wrap">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" class="welcome-icon-mint">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                    <polyline points="9 12 11 14 15 10"></polyline>
+                </svg>
+                <h2>РФ-сервисы напрямую</h2>
+            </div>
+
+            <!-- Схематичный макет тумблера из шапки -->
+            <div class="mock-split-bar">
+                <span class="mock-split-label">РФ-СЕРВИСЫ</span>
+                <span class="mock-switch-on"><span class="mock-switch-knob"></span></span>
+                <span class="mock-split-hint">Включается в верхней панели до запуска VPN</span>
+            </div>
+
+            <p class="welcome-text">
+                Чтобы российские онлайн-кинотеатры и приложения работали одновременно с VPN, переведите тумблер <b>«РФ-СЕРВИСЫ»</b> в активное положение <i>(перед запуском VPN)</i>.
+            </p>
+
+            <div class="ru-chips-box">
+                <div class="compat-label">РАБОТАЮТ ИЗ КОРОБКИ</div>
+                <div class="ru-chips-row">
+                    <span class="ru-chip">✓ Кинопоиск</span>
+                    <span class="ru-chip">✓ Okko</span>
+                    <span class="ru-chip">✓ Wink</span>
+                    <span class="ru-chip">✓ START</span>
+                    <span class="ru-chip">✓ PREMIER</span>
+                </div>
+            </div>
+
+            <p class="welcome-text" style="margin-bottom: 10px;">
+                Если нужного приложения нет в списке, откройте вкладку <b>«РФ-сервисы и домены»</b> в веб-панели на телефоне и добавьте его домен вручную, воспользовавшись приложением <b>ProxyTune Domain Sniffer</b>.
+            </p>
+
+            <div class="welcome-footnote">
+                Функция работает для протоколов Xray (VLESS, Trojan, Shadowsocks, SOCKS5) и не применяется к AmneziaWG.
+            </div>
+        </div>
+
+        <!-- КНОПКИ НАВИГАЦИИ ПО СЛАЙДАМ -->
+        <div class="welcome-actions">
+            <button id="welcomeBackBtn" class="welcome-btn welcome-btn-secondary" tabindex="0" style="display: none;" onclick="welcomePrevSlide()">
+                ← Назад
+            </button>
+            <button id="welcomeBtn" class="welcome-btn" tabindex="0" onclick="welcomeNextSlide()">
+                Далее (60)
+            </button>
+        </div>
+
     </div>
 </div>
 
 <div id="toast" class="toast"></div>
 
-<!-- 🔥 ОКНО ДИАГНОСТИКИ 🔥 -->
+<!-- ОКНО СТАТУСА СЕТИ / ДИАГНОСТИКИ -->
 <div id="diagModal" class="modal-overlay">
     <div id="diagBoxContainer" class="diag-box-container" tabindex="0">
         <div class="diag-header">
@@ -209,7 +328,12 @@
 <script src="js/app.js"></script>
 
 <script>
-let welcomeTimer = null;
+var WELCOME_STORAGE_KEY = 'proxytune_welcome_v2_seen';
+var WELCOME_SLIDE_COUNT = 3;
+var welcomeSlideIndex = 0;
+var welcomeTimeLeft = 60;
+var welcomeTimer = null;
+
 window.isDiagOpen = false;
 window.isActionBlocked = false; 
 window.actionBlockTimer = null; 
@@ -237,6 +361,76 @@ function handleSystemBackButton() {
     }
 }
 
+function updateWelcomeButtonText() {
+    var welcomeBtn = document.getElementById('welcomeBtn');
+    if (!welcomeBtn) return;
+    var label = (welcomeSlideIndex < WELCOME_SLIDE_COUNT - 1) ? 'Далее' : 'Понятно, начать';
+    welcomeBtn.textContent = label + ' (' + welcomeTimeLeft + ')';
+}
+
+function resetWelcomeTimer() {
+    if (welcomeTimer) clearInterval(welcomeTimer);
+    welcomeTimeLeft = 60;
+    updateWelcomeButtonText();
+
+    welcomeTimer = setInterval(function() {
+        welcomeTimeLeft--;
+        if (welcomeTimeLeft > 0) {
+            updateWelcomeButtonText();
+        } else {
+            clearInterval(welcomeTimer);
+            closeTvWelcomeModal();
+        }
+    }, 1000);
+}
+
+function renderWelcomeSlide(idx) {
+    welcomeSlideIndex = idx;
+
+    var slides = document.querySelectorAll('#tvWelcomeModal .welcome-slide');
+    for (var i = 0; i < slides.length; i++) {
+        if (i === idx) slides[i].classList.add('active');
+        else slides[i].classList.remove('active');
+    }
+
+    var dots = document.querySelectorAll('#tvWelcomeModal .welcome-dot');
+    for (var d = 0; d < dots.length; d++) {
+        if (d === idx) dots[d].classList.add('active');
+        else dots[d].classList.remove('active');
+    }
+
+    var stepLabel = document.getElementById('welcomeStepLabel');
+    if (stepLabel) {
+        stepLabel.textContent = 'ШАГ ' + (idx + 1) + ' ИЗ ' + WELCOME_SLIDE_COUNT;
+    }
+
+    var backBtn = document.getElementById('welcomeBackBtn');
+    var nextBtn = document.getElementById('welcomeBtn');
+    if (backBtn) {
+        backBtn.style.display = idx > 0 ? 'inline-block' : 'none';
+    }
+
+    resetWelcomeTimer();
+
+    if (nextBtn) {
+        nextBtn.focus();
+    }
+}
+
+function welcomeNextSlide() {
+    if (welcomeSlideIndex < WELCOME_SLIDE_COUNT - 1) {
+        renderWelcomeSlide(welcomeSlideIndex + 1);
+    } else {
+        closeTvWelcomeModal();
+    }
+}
+
+function welcomePrevSlide() {
+    if (welcomeSlideIndex > 0) {
+        renderWelcomeSlide(welcomeSlideIndex - 1);
+    }
+}
+
 document.addEventListener('keydown', function(event) {
     var keyCode = event.keyCode;
     var key = event.key || event.code;
@@ -252,13 +446,45 @@ document.addEventListener('keydown', function(event) {
 
     var welcomeModal = document.getElementById('tvWelcomeModal');
     if (welcomeModal && welcomeModal.style.display === 'flex') {
-        if (keyCode >= 37 && keyCode <= 40) {
+        var backBtn = document.getElementById('welcomeBackBtn');
+        var nextBtn = document.getElementById('welcomeBtn');
+        var backVisible = backBtn && backBtn.style.display !== 'none';
+
+        if (keyCode === 13 || key === 'Enter') {
             event.preventDefault();
             event.stopImmediatePropagation();
-            var welcomeBtn = document.getElementById('welcomeBtn');
-            if (welcomeBtn && activeElement !== welcomeBtn) welcomeBtn.focus();
+            if (activeElement === backBtn && backVisible) {
+                welcomePrevSlide();
+            } else {
+                welcomeNextSlide();
+            }
             return;
         }
+
+        if (keyCode === 37 || key === 'ArrowLeft') {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (backVisible) backBtn.focus();
+            else if (nextBtn) nextBtn.focus();
+            return;
+        }
+
+        if (keyCode === 39 || key === 'ArrowRight') {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (nextBtn) nextBtn.focus();
+            return;
+        }
+
+        if (keyCode === 38 || keyCode === 40 || key === 'ArrowUp' || key === 'ArrowDown') {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (activeElement !== backBtn && activeElement !== nextBtn && nextBtn) {
+                nextBtn.focus();
+            }
+            return;
+        }
+        return;
     }
 
     if (window.isDiagOpen) {
@@ -293,27 +519,35 @@ document.addEventListener('keydown', function(event) {
         }
     }
 
+    var headerOrder = ['btnDiagTop', 'splitRuToggle', 'autostartToggle'];
+    function getEnabledHeaderItems() {
+        var list = [];
+        for (var hi = 0; hi < headerOrder.length; hi++) {
+            var el = document.getElementById(headerOrder[hi]);
+            if (el && !el.disabled) list.push(el);
+        }
+        return list;
+    }
+
     // Навигация вверх
     if (keyCode === 38 || key === 'ArrowUp') {
-        if (activeElement.id === 'firstServerItem') { 
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            var vpnBtn = document.getElementById('btnToggle');
-            if (vpnBtn) vpnBtn.focus();
-            return;
+        if (activeElement.classList && activeElement.classList.contains('server-item')) {
+            var slotNum = parseInt(activeElement.dataset.slot, 10);
+            if (slotNum === 0 || slotNum === 1) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                var vpnBtn = document.getElementById('btnToggle');
+                if (vpnBtn) vpnBtn.focus();
+                return;
+            }
         }
         
         if (activeElement.id === 'btnToggle') { 
             event.preventDefault();
             event.stopImmediatePropagation();
-            var autostartBtn = document.getElementById('autostartToggle');
-            var diagBtn = document.getElementById('btnDiagTop');
-            
-            // 🔥 УМНЫЙ ПЕРЕПРЫГ: Если тумблер активен — идем на него, иначе сразу на Диагностику
-            if (autostartBtn && !autostartBtn.disabled) {
-                autostartBtn.focus();
-            } else if (diagBtn) {
-                diagBtn.focus();
+            var enabledHeader = getEnabledHeaderItems();
+            if (enabledHeader.length > 0) {
+                enabledHeader[enabledHeader.length - 1].focus();
             }
             return;
         }
@@ -321,7 +555,7 @@ document.addEventListener('keydown', function(event) {
     
     // Навигация вниз
     if (keyCode === 40 || key === 'ArrowDown') {
-        if (activeElement.id === 'btnDiagTop' || activeElement.id === 'autostartToggle') { 
+        if (headerOrder.indexOf(activeElement.id) !== -1) { 
             event.preventDefault();
             event.stopImmediatePropagation();
             var vpnBtn = document.getElementById('btnToggle');
@@ -333,31 +567,30 @@ document.addEventListener('keydown', function(event) {
             event.preventDefault();
             event.stopImmediatePropagation();
             var firstServer = document.getElementById('firstServerItem');
-            if (firstServer) firstServer.focus();
+            if (firstServer && firstServer.dataset.link) firstServer.focus();
             return;
         }
     }
     
     // Навигация влево-вправо в хедере
     if (keyCode === 37 || key === 'ArrowLeft') {
-        if (activeElement.id === 'autostartToggle') {
+        if (headerOrder.indexOf(activeElement.id) !== -1) {
             event.preventDefault();
             event.stopImmediatePropagation();
-            var diagBtn = document.getElementById('btnDiagTop');
-            if (diagBtn) diagBtn.focus();
+            var enabledL = getEnabledHeaderItems();
+            var idxL = enabledL.indexOf(activeElement);
+            if (idxL > 0) enabledL[idxL - 1].focus();
             return;
         }
     }
     
     if (keyCode === 39 || key === 'ArrowRight') {
-        if (activeElement.id === 'btnDiagTop') {
+        if (headerOrder.indexOf(activeElement.id) !== -1) {
             event.preventDefault();
             event.stopImmediatePropagation();
-            var autostartBtn = document.getElementById('autostartToggle');
-            // 🔥 Переходим вправо на тумблер только если он доступен
-            if (autostartBtn && !autostartBtn.disabled) {
-                autostartBtn.focus();
-            }
+            var enabledR = getEnabledHeaderItems();
+            var idxR = enabledR.indexOf(activeElement);
+            if (idxR !== -1 && idxR < enabledR.length - 1) enabledR[idxR + 1].focus();
             return;
         }
     }
@@ -366,36 +599,27 @@ document.addEventListener('keydown', function(event) {
 
 function closeTvWelcomeModal() {
     if (welcomeTimer) clearInterval(welcomeTimer);
-    localStorage.setItem('proxytune_xray_welcome_seen', 'true');
-    const modal = document.getElementById('tvWelcomeModal');
+    localStorage.setItem(WELCOME_STORAGE_KEY, 'true');
+    var modal = document.getElementById('tvWelcomeModal');
     if (modal) modal.style.display = 'none';
-    const btnToggle = document.getElementById('btnToggle');
+    var btnToggle = document.getElementById('btnToggle');
     if (btnToggle) btnToggle.focus();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    if (!localStorage.getItem('proxytune_xray_welcome_seen')) {
-        const modal = document.getElementById('tvWelcomeModal');
+    if (!localStorage.getItem(WELCOME_STORAGE_KEY)) {
+        var modal = document.getElementById('tvWelcomeModal');
         modal.style.display = 'flex';
-        const welcomeBtn = document.getElementById('welcomeBtn');
-        if (welcomeBtn) {
-            welcomeBtn.focus();
-            
-            modal.onclick = function(e) {
-                if (document.activeElement !== welcomeBtn) welcomeBtn.focus();
-            };
-            
-            let timeLeft = 60;
-            welcomeTimer = setInterval(() => {
-                timeLeft--;
-                if (timeLeft > 0) {
-                    welcomeBtn.innerHTML = `Я понял, продолжить (${timeLeft})`;
-                } else {
-                    clearInterval(welcomeTimer);
-                    closeTvWelcomeModal();
-                }
-            }, 1000);
-        }
+        renderWelcomeSlide(0);
+
+        modal.onclick = function(e) {
+            var target = e.target;
+            var backBtn = document.getElementById('welcomeBackBtn');
+            var nextBtn = document.getElementById('welcomeBtn');
+            if (target !== backBtn && target !== nextBtn && nextBtn) {
+                nextBtn.focus();
+            }
+        };
     }
     fetchRemoteConfig();
 });

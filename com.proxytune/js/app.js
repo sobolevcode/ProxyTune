@@ -1,4 +1,5 @@
 var API_URL = 'http://127.0.0.1:8888';
+var MAX_SLOTS = 16;
 
 var btnToggle = document.getElementById('btnToggle');
 var btnCaption = document.querySelector('.button-caption');
@@ -7,6 +8,7 @@ var ipSpan = document.getElementById('ip-address');
 var linkStatusSpan = document.getElementById('linkStatus');
 var toastEl = document.getElementById('toast');
 var serverItems = document.querySelectorAll('.server-item');
+var tvSlotCounter = document.getElementById('tvSlotCounter');
 var btnClear = document.querySelector('.clear-history');
 var debugConsole = document.getElementById('debugConsole');
 
@@ -15,7 +17,12 @@ var statusText = document.getElementById('status-text');
 var qrContainer = document.getElementById('qr-container');
 
 var autostartToggle = document.getElementById('autostartToggle');
+var autostartBlock = document.getElementById('autostartBlock');
 var isAutostartProcessing = false;
+
+var splitRuToggle = document.getElementById('splitRuToggle');
+var splitRuBlock = document.getElementById('splitRuBlock');
+var isSplitProcessing = false;
 
 var isRunning = false;
 var hasLink = false;
@@ -25,8 +32,7 @@ var lastDrawnIp = '';
 
 var isCheckingStatus = false;
 
-var buttons = [];
-var currentFocusIndex = 0;
+var visibleServerCount = 0;
 
 function logToScreen(text, isError) {
     if (!debugConsole) return;
@@ -145,7 +151,12 @@ function startVPN() {
             btnToggle.disabled = false;
             if (data && data.success) {
                 isRunning = true;
-                showToast('VPN запущен!', 'success');
+                var isAwg = currentLink && currentLink.indexOf('[Interface]') !== -1;
+                if (isAwg && splitRuToggle && splitRuToggle.checked) {
+                    showToast('AmneziaWG запущен (обход РФ-сервисов работает только для Xray)', 'info');
+                } else {
+                    showToast('VPN запущен!', 'success');
+                }
                 logToScreen('VPN успешно запущен', false);
             } else {
                 isRunning = false;
@@ -213,7 +224,7 @@ function updateUI() {
         var activeItem = linkHistoryCache.find(function(i) { return i.link === currentLink; });
         var customName = activeItem ? activeItem.name : null;
         linkStatusSpan.textContent = hasLink ? formatLinkName(currentLink, customName) : 'Нет';
-        linkStatusSpan.className = 'value' + (hasLink ? '' : ' off');
+        linkStatusSpan.className = 'info-value' + (hasLink ? '' : ' off');
     }
 }
 
@@ -226,6 +237,11 @@ function checkLinkStatus() {
     apiCall('/status')
         .then(function(data) {
             isCheckingStatus = false;
+
+            if (!data || data.success === false) {
+                return;
+            }
+
             if (data.hasLink) { hasLink = true; if (data.link) currentLink = data.link; }
             else { hasLink = false; currentLink = ''; }
 
@@ -235,7 +251,6 @@ function checkLinkStatus() {
                 }
             }
 
-            var autostartBlock = document.querySelector('.autostart-header-block');
             if (autostartToggle && autostartBlock) {
                 if (data.running) {
                     autostartToggle.disabled = true;
@@ -245,6 +260,24 @@ function checkLinkStatus() {
                     autostartToggle.disabled = false;
                     autostartBlock.style.opacity = '1';
                     autostartBlock.style.pointerEvents = 'auto';
+                }
+            }
+
+            if (splitRuToggle && typeof data.splitRu !== 'undefined' && !isSplitProcessing) {
+                if (splitRuToggle.checked !== data.splitRu) {
+                    splitRuToggle.checked = data.splitRu;
+                }
+            }
+
+            if (splitRuToggle && splitRuBlock) {
+                if (data.running) {
+                    splitRuToggle.disabled = true;
+                    splitRuBlock.style.opacity = '0.4';
+                    splitRuBlock.style.pointerEvents = 'none';
+                } else {
+                    splitRuToggle.disabled = false;
+                    splitRuBlock.style.opacity = '1';
+                    splitRuBlock.style.pointerEvents = 'auto';
                 }
             }
 
@@ -281,16 +314,16 @@ function checkLinkStatus() {
 
             if (data.history && serverItems) {
                 linkHistoryCache = data.history;
-                buttons = [btnToggle];
+                visibleServerCount = Math.min(data.history.length, MAX_SLOTS);
+                var hasAnyLink = visibleServerCount > 0;
 
-                if (autostartToggle && !autostartToggle.disabled) {
-                    buttons.push(autostartToggle);
+                if (tvSlotCounter) {
+                    tvSlotCounter.textContent = visibleServerCount + '/' + MAX_SLOTS;
                 }
 
-                var hasAnyLink = data.history.length > 0;
-
-                for (var i = 0; i < 8; i++) {
-                    var item = serverItems[i]; if (!item) continue;
+                for (var i = 0; i < MAX_SLOTS; i++) {
+                    var item = serverItems[i];
+                    if (!item) continue;
 
                     if (data.history[i]) {
                         var historyObj = data.history[i];
@@ -305,46 +338,40 @@ function checkLinkStatus() {
                         item.className = 'server-item' + (linkText === currentLink ? ' active' : '');
                         item.style.cursor = 'pointer';
                         item.style.display = '';
-                        buttons.push(item);
                     } else {
                         if (i === 0 && !hasAnyLink) {
                             item.textContent = 'Ожидание конфигурации...';
-                            item.className = 'server-item';
+                            item.className = 'server-item full-width';
                             item.style.cursor = 'default';
                             delete item.dataset.link;
                             item.style.display = '';
                         } else {
                             item.style.display = 'none';
+                            item.className = 'server-item';
                             delete item.dataset.link;
                         }
                     }
                 }
 
                 if (btnClear) {
-                    if (hasAnyLink) {
-                        btnClear.style.display = ''; buttons.push(btnClear);
-                    } else {
-                        btnClear.style.display = 'none';
-                    }
+                    btnClear.style.display = hasAnyLink ? '' : 'none';
                 }
-                if (currentFocusIndex >= buttons.length) setFocus(0);
+
+                // Если элемент с фокусом скрылся (например, удалили сервер) — возвращаем фокус на кнопку VPN
+                var activeEl = document.activeElement;
+                if (
+                    activeEl &&
+                    activeEl !== document.body &&
+                    (activeEl.style.display === 'none' || activeEl.disabled)
+                ) {
+                    if (btnToggle && !btnToggle.disabled) btnToggle.focus();
+                }
             }
             updateUI();
         })
         .catch(function() {
             isCheckingStatus = false;
         });
-}
-
-function setFocus(index) {
-    if (buttons.length === 0) return;
-    for (var i = 0; i < buttons.length; i++) {
-        if (buttons[i]) buttons[i].blur();
-    }
-    currentFocusIndex = (index + buttons.length) % buttons.length;
-    if (buttons[currentFocusIndex]) {
-        buttons[currentFocusIndex].focus();
-    }
 }
 
 if (serverItems) {
@@ -382,7 +409,13 @@ if (serverItems) {
                     }
                 }
             });
-            item.addEventListener('keydown', function(e) { if (e.key === 'Enter') item.click(); });
+            item.addEventListener('keydown', function(e) {
+                if (e.keyCode === 13 || e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    item.click();
+                }
+            });
         })(i);
     }
 }
@@ -394,7 +427,13 @@ if (btnClear) {
         if (isRunning) { showToast('Остановите VPN перед очисткой', 'error'); return; }
         apiCall('/clear-history', 'POST').then(function() { showToast('История очищена', 'info'); checkLinkStatus(); });
     });
-    btnClear.addEventListener('keydown', function(e) { if (e.key === 'Enter') btnClear.click(); });
+    btnClear.addEventListener('keydown', function(e) {
+        if (e.keyCode === 13 || e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+            btnClear.click();
+        }
+    });
 }
 
 if (autostartToggle) {
@@ -431,7 +470,7 @@ if (autostartToggle) {
     });
 
     autostartToggle.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') {
+        if (e.keyCode === 13 || e.key === 'Enter') {
             e.preventDefault();
             e.stopPropagation();
 
@@ -443,35 +482,156 @@ if (autostartToggle) {
     });
 }
 
-document.addEventListener('keydown', function(e) {
-    switch (e.key) {
-        case 'ArrowUp':
-        case 'ArrowLeft':
-            e.preventDefault(); setFocus(currentFocusIndex - 1); break;
-        case 'ArrowDown':
-        case 'ArrowRight':
-            e.preventDefault(); setFocus(currentFocusIndex + 1); break;
-        case 'Enter':
+if (splitRuToggle) {
+    splitRuToggle.tabIndex = 0;
+
+    function processSplitToggle(isEnabled) {
+        if (isSplitProcessing) return;
+        isSplitProcessing = true;
+
+        apiCall('/toggle-split', 'POST', { enable: isEnabled })
+            .then(function(data) {
+                isSplitProcessing = false;
+                if (data && data.success) {
+                    var isAwg = currentLink && currentLink.indexOf('[Interface]') !== -1;
+                    if (data.enabled) {
+                        if (isAwg) {
+                            showToast('РФ-сервисы включены (работает только для Xray, не для AWG)', 'info');
+                        } else {
+                            showToast('РФ-сервисы напрямую: ВКЛ (' + (data.domainCount || 0) + ' правил)', 'success');
+                        }
+                    } else {
+                        showToast('РФ-сервисы напрямую: ВЫКЛ (весь трафик через VPN)', 'info');
+                    }
+                } else {
+                    splitRuToggle.checked = !isEnabled;
+                    showToast((data && data.error) ? data.error : 'Ошибка переключения', 'error');
+                }
+            })
+            .catch(function() {
+                isSplitProcessing = false;
+                splitRuToggle.checked = !isEnabled;
+                showToast('Ошибка связи с сервером', 'error');
+            });
+    }
+
+    splitRuToggle.addEventListener('change', function(e) {
+        if (isSplitProcessing) {
             e.preventDefault();
-            if (buttons[currentFocusIndex]) buttons[currentFocusIndex].click();
-            break;
+            splitRuToggle.checked = !e.target.checked;
+            return;
+        }
+        processSplitToggle(e.target.checked);
+    });
+
+    splitRuToggle.addEventListener('keydown', function(e) {
+        if (e.keyCode === 13 || e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+
+            if (isSplitProcessing) return;
+
+            splitRuToggle.checked = !splitRuToggle.checked;
+            processSplitToggle(splitRuToggle.checked);
+        }
+    });
+}
+
+// 2D-навигация с пульта по сетке 2×8 и кнопке «Очистить всю историю»
+document.addEventListener('keydown', function(e) {
+    if (window.isDiagOpen) return;
+    var welcomeModal = document.getElementById('tvWelcomeModal');
+    if (welcomeModal && welcomeModal.style.display === 'flex') return;
+
+    var key = e.key;
+    var code = e.keyCode;
+    var active = document.activeElement;
+    if (!active) return;
+
+    var isUp = (key === 'ArrowUp' || code === 38);
+    var isDown = (key === 'ArrowDown' || code === 40);
+    var isLeft = (key === 'ArrowLeft' || code === 37);
+    var isRight = (key === 'ArrowRight' || code === 39);
+    if (!isUp && !isDown && !isLeft && !isRight) return;
+
+    // Внутри сетки серверов
+    if (active.classList && active.classList.contains('server-item')) {
+        e.preventDefault();
+        var idx = parseInt(active.dataset.slot, 10);
+        if (isNaN(idx)) return;
+
+        if (isLeft) {
+            if (idx % 2 === 1 && serverItems[idx - 1]) {
+                serverItems[idx - 1].focus();
+            }
+            return;
+        }
+        if (isRight) {
+            if (idx % 2 === 0 && idx + 1 < visibleServerCount && serverItems[idx + 1]) {
+                serverItems[idx + 1].focus();
+            }
+            return;
+        }
+        if (isUp) {
+            if (idx >= 2 && serverItems[idx - 2]) {
+                serverItems[idx - 2].focus();
+            } else if (btnToggle) {
+                btnToggle.focus();
+            }
+            return;
+        }
+        if (isDown) {
+            if (idx + 2 < visibleServerCount && serverItems[idx + 2]) {
+                serverItems[idx + 2].focus();
+            } else if (idx % 2 === 1 && idx + 1 < visibleServerCount && serverItems[idx + 1]) {
+                serverItems[idx + 1].focus();
+            } else if (btnClear && btnClear.style.display !== 'none') {
+                btnClear.focus();
+            }
+            return;
+        }
+        return;
+    }
+
+    // На кнопке «Очистить всю историю»
+    if (active === btnClear) {
+        e.preventDefault();
+        if (isUp && visibleServerCount > 0 && serverItems[visibleServerCount - 1]) {
+            serverItems[visibleServerCount - 1].focus();
+        }
+        return;
+    }
+
+    // Если фокус потерялся — возвращаем на кнопку VPN
+    if (active === document.body && btnToggle) {
+        e.preventDefault();
+        btnToggle.focus();
     }
 });
 
 document.addEventListener('DOMContentLoaded', function() {
-    buttons = [btnToggle];
-    if (autostartToggle) buttons.push(autostartToggle);
-
     updateUI();
-    setFocus(0);
-    if (btnToggle) btnToggle.addEventListener('click', toggleVPN);
+    if (btnToggle) {
+        btnToggle.focus();
+        btnToggle.addEventListener('click', toggleVPN);
+    }
 
     wakeUpService().then(function() {
         checkLinkStatus();
 
         if (autostartToggle) {
             apiCall('/autostart-status').then(function(data) {
-                autostartToggle.checked = data.enabled;
+                if (data && typeof data.enabled !== 'undefined') {
+                    autostartToggle.checked = data.enabled;
+                }
+            }).catch(function() {});
+        }
+
+        if (splitRuToggle) {
+            apiCall('/split-status').then(function(data) {
+                if (data && typeof data.enabled !== 'undefined') {
+                    splitRuToggle.checked = data.enabled;
+                }
             }).catch(function() {});
         }
 

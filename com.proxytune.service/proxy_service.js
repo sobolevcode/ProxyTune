@@ -8,10 +8,14 @@ var exec = cp.exec;
 var execFile = cp.execFile;
 var urlModule = require('url');
 var os = require('os');
-var dns = require('dns');
 var net = require('net');
 var zlib = require('zlib');
 var crypto = require('crypto');
+
+var parsers = require('./lib/parsers');
+var xrayConfig = require('./lib/xray_config');
+var createVpnScripts = require('./lib/vpn_scripts').createVpnScripts;
+var createSplitRules = require('./lib/split_rules').createSplitRules;
 
 try {
     var v8 = require('v8');
@@ -20,6 +24,7 @@ try {
 
 var APP_ID = 'com.proxytune';
 var SERVICE_ID = 'com.proxytune.service';
+var MAX_HISTORY = 16;
 
 var BASE_PATH = __dirname;
 var IS_ROOT_PROCESS = (typeof process.getuid === 'function') && (process.getuid() === 0);
@@ -58,6 +63,32 @@ var ENDPOINT_ROUTE_FILE = RUNTIME_PATH + '/endpoint-route';
 
 var INIT_D_SCRIPT = '/var/lib/webosbrew/init.d/99-proxytune';
 var AUTOSTART_FLAG = SAVE_PATH + '/autostart_enabled.txt';
+
+var splitRules = createSplitRules({
+    SAVE_PATH: SAVE_PATH
+});
+
+var vpnScripts = createVpnScripts({
+    xrayExec: xrayExec,
+    awgGoExec: awgGoExec,
+    BIN_XRAY: BIN_XRAY,
+    BIN_AWG_GO: BIN_AWG_GO,
+    BIN_AWG_TOOL: BIN_AWG_TOOL,
+    RUNTIME_PATH: RUNTIME_PATH,
+    CONFIG_PATH: CONFIG_PATH,
+    RUNTIME_CONFIG_PATH: RUNTIME_CONFIG_PATH,
+    AWG_CONFIG_PATH: AWG_CONFIG_PATH,
+    RUN_FLAG: RUN_FLAG,
+    START_SCRIPT: START_SCRIPT,
+    WATCHDOG_SCRIPT: WATCHDOG_SCRIPT,
+    WATCHDOG_PID_FILE: WATCHDOG_PID_FILE,
+    PID_FILE: PID_FILE,
+    START_LOG: START_LOG,
+    DIE_FLAG: DIE_FLAG,
+    IPV6_BACKUP_FILE: IPV6_BACKUP_FILE,
+    ENDPOINT_ROUTE_FILE: ENDPOINT_ROUTE_FILE,
+    getSplitDomains: splitRules.getEffectiveDomains
+});
 
 var hasLink = false;
 var currentLink = '';
@@ -118,59 +149,7 @@ function execRoot(command, callback, customTimeout) {
     );
 }
 
-// === ЗАПАСНАЯ КОМАНДА ЧИСТОЙ ОСТАНОВКИ ===
-function buildStopCommand(withLog) {
-    var cmds = [];
-    if (withLog) {
-        cmds.push('echo "[STOP] Запуск резервной остановки..." >> ' + START_LOG + ' 2>/dev/null');
-    }
-    cmds.push('touch ' + DIE_FLAG);
-    cmds.push('WP=$(cat ' + WATCHDOG_PID_FILE + ' 2>/dev/null); if [ -n "$WP" ]; then kill -9 $WP 2>/dev/null; fi');
-    cmds.push('XP=$(cat ' + PID_FILE + ' 2>/dev/null); if [ -n "$XP" ]; then kill $XP 2>/dev/null; sleep 1; kill -9 $XP 2>/dev/null; fi');
-    cmds.push('killall -9 ' + xrayExec + ' ' + awgGoExec + ' 2>/dev/null');
-    cmds.push('ip link delete tun0 2>/dev/null');
-    cmds.push('ip link delete awg0 2>/dev/null');
-    cmds.push('rm -f /var/run/wireguard/awg0.sock 2>/dev/null');
-    cmds.push('iptables -t nat -D POSTROUTING -o tun0 -j MASQUERADE 2>/dev/null');
-    cmds.push('iptables -t nat -D POSTROUTING -o awg0 -j MASQUERADE 2>/dev/null');
-    cmds.push('if [ -f ' + IPV6_BACKUP_FILE + ' ]; then while read key val; do if [ -n "$key" ] && [ -n "$val" ]; then sysctl -w "$key=$val" >/dev/null 2>&1; fi; done < ' + IPV6_BACKUP_FILE + '; rm -f ' + IPV6_BACKUP_FILE + '; fi');
-    cmds.push('ER=$(cat ' + ENDPOINT_ROUTE_FILE + ' 2>/dev/null); if [ -n "$ER" ]; then ip route del $ER 2>/dev/null; fi');
-    cmds.push('rm -f ' + RUN_FLAG + ' ' + PID_FILE + ' ' + WATCHDOG_PID_FILE + ' ' + ENDPOINT_ROUTE_FILE + ' ' + DIE_FLAG);
-    if (withLog) {
-        cmds.push('echo "[STOP] Выполнена остановка VPN" >> ' + START_LOG + ' 2>/dev/null');
-    }
-    cmds.push('true');
-    return cmds.join('; ');
-}
-
-// === АВАРИЙНАЯ ЗАГЛУШКА, ЕСЛИ НЕТ ROOT / HOMEBREW CHANNEL ===
-function startErrorFallback(message) {
-    try {
-        var Service = require('webos-service');
-        var svc = new Service(SERVICE_ID);
-        if (svc.activityManager) svc.activityManager.idleTimeout = 31536000000;
-        svc.register('ping', function(m) {
-            m.respond({ returnValue: true, error: message });
-        });
-    } catch (_) {}
-
-    http.createServer(function(req, res) {
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
-        if (req.method === 'OPTIONS') { res.writeHead(200); res.end(); return; }
-        sendJson(res, 200, {
-            success: false,
-            running: false,
-            hasLink: false,
-            history: [],
-            error: message,
-            log: message
-        });
-    }).listen(8888, '0.0.0.0');
-}
-
-// === ПОДГОТОВКА КАТАЛОГОВ И ПРАВ ДО СТАРТА СЛУЖБЫ ===
+// === ПОДГОТОВКА КАТАЛОГОВ И ПРАВ ДО СТАРТА СЛУЖБЫ (БЕЗ БЛОКИРОВКИ UI) ===
 function ensureStorageAndStart(onReady) {
     if (IS_ROOT_PROCESS) {
         if (!fs.existsSync(RUNTIME_PATH)) { try { fs.mkdirSync(RUNTIME_PATH, 448); } catch (e) {} }
@@ -186,7 +165,7 @@ function ensureStorageAndStart(onReady) {
         'mkdir -p ' + paths + ' && chown ' + uid + ':' + gid + ' ' + paths + ' && chmod 700 ' + paths
     ];
 
-    var saveFiles = ['current_link.txt', 'history.json', 'hwid.txt', 'autostart_enabled.txt'];
+    var saveFiles = ['current_link.txt', 'history.json', 'hwid.txt', 'autostart_enabled.txt', 'split_config.json'];
     for (var i = 0; i < saveFiles.length; i++) {
         var sf = shellQuote(SAVE_PATH + '/' + saveFiles[i]);
         cmds.push('if [ -f ' + sf + ' ] && [ ! -L ' + sf + ' ]; then chown ' + uid + ':' + gid + ' ' + sf + ' && chmod 600 ' + sf + '; fi');
@@ -200,549 +179,12 @@ function ensureStorageAndStart(onReady) {
 
     cmds.push('chmod 755 ' + shellQuote(MODERN_CURL) + ' 2>/dev/null || true');
 
-    execRoot(cmds.join('; '), function(err) {
-        if (!err) {
-            try {
-                fs.writeFileSync(SAVE_PATH + '/.write-test', 'ok');
-                fs.unlinkSync(SAVE_PATH + '/.write-test');
-                return onReady();
-            } catch (writeErr) {
-                err = writeErr;
-            }
-        }
-        startErrorFallback(err ? err.message : 'Нет прав на запись в save_data');
-    });
-}
-
-// === WATCHDOG С МГНОВЕННОЙ ОСТАНОВКОЙ ПО DIE_FLAG (работает от root) ===
-function writeWatchdog() {
-    var wdCmds = [
-        '#!/bin/sh',
-        'TICK=0',
-        'cleanup_all() {',
-        '  P_PID=$(cat ' + PID_FILE + ' 2>/dev/null)',
-        '  if [ -n "$P_PID" ]; then kill $P_PID 2>/dev/null; sleep 1; kill -9 $P_PID 2>/dev/null; fi',
-        '  killall -9 ' + xrayExec + ' ' + awgGoExec + ' 2>/dev/null',
-        '  ip link delete tun0 2>/dev/null',
-        '  ip link delete awg0 2>/dev/null',
-        '  rm -f /var/run/wireguard/awg0.sock 2>/dev/null',
-        '  iptables -t nat -D POSTROUTING -o tun0 -j MASQUERADE 2>/dev/null',
-        '  iptables -t nat -D POSTROUTING -o awg0 -j MASQUERADE 2>/dev/null',
-        '  if [ -f ' + IPV6_BACKUP_FILE + ' ]; then',
-        '    while read key val; do',
-        '      if [ -n "$key" ] && [ -n "$val" ]; then sysctl -w "$key=$val" >/dev/null 2>&1; fi',
-        '    done < ' + IPV6_BACKUP_FILE,
-        '    rm -f ' + IPV6_BACKUP_FILE,
-        '  fi',
-        '  ER=$(cat ' + ENDPOINT_ROUTE_FILE + ' 2>/dev/null)',
-        '  if [ -n "$ER" ]; then ip route del $ER 2>/dev/null; fi',
-        '  rm -f ' + RUN_FLAG + ' ' + PID_FILE + ' ' + WATCHDOG_PID_FILE + ' ' + ENDPOINT_ROUTE_FILE + ' ' + DIE_FLAG,
-        '}',
-        'while true; do',
-        '  if [ -f ' + DIE_FLAG + ' ]; then',
-        '    echo \'[WATCHDOG] Получен сигнал на остановку (DIE_FLAG)\' >> ' + START_LOG,
-        '    cleanup_all',
-        '    echo \'[STOP] VPN успешно остановлен (Watchdog)\' >> ' + START_LOG,
-        '    exit 0',
-        '  fi',
-        '  TICK=$((TICK+1))',
-        '  if [ $TICK -ge 5 ]; then',
-        '    TICK=0',
-        '    P_PID=$(cat ' + PID_FILE + ' 2>/dev/null)',
-        '    if [ -z "$P_PID" ] || ! kill -0 $P_PID 2>/dev/null; then',
-        '      echo \'[WATCHDOG] КРИТИЧЕСКИЙ СБОЙ: Процесс ядра мертв! Очистка...\' >> ' + START_LOG,
-        '      cleanup_all',
-        '      exit 1',
-        '    fi',
-        '  fi',
-        '  sleep 1',
-        'done'
-    ].join('\n');
-    try {
-        fs.writeFileSync(WATCHDOG_SCRIPT, wdCmds);
-        try { fs.chmodSync(WATCHDOG_SCRIPT, 493); } catch (ce) {}
-        return true;
-    } catch (e) {
-        return false;
-    }
-}
-
-function decodeBase64(str) {
-    try {
-        if (typeof Buffer.from === 'function') {
-            return Buffer.from(str, 'base64').toString('utf8');
-        } else {
-            return new Buffer(str, 'base64').toString('utf8');
-        }
-    } catch (e) { return ''; }
-}
-
-function expandJsonProfiles(value) {
-    var source = Array.isArray(value) ? value : [value];
-    var expanded = [];
-    for (var si = 0; si < source.length; si++) {
-        var item = source[si];
-        var outs = (item && item.outbounds) || [];
-        var found = false;
-        for (var oi = 0; oi < outs.length; oi++) {
-            if (/^(vless|trojan|shadowsocks)$/.test(outs[oi].protocol)) {
-                expanded.push({
-                    outbounds: [outs[oi]],
-                    remarks: outs[oi].tag || item.remarks,
-                    meta: item.meta
-                });
-                found = true;
-            }
-        }
-        if (!found) expanded.push(item);
-    }
-    return expanded;
-}
-
-function convertJsonToUri(jsonObj) {
-    try {
-        var outbounds = jsonObj.outbounds || [];
-        var targetOutbound = null;
-        for (var i = 0; i < outbounds.length; i++) {
-            var proto = outbounds[i].protocol;
-            if (proto === 'vless' || proto === 'trojan' || proto === 'shadowsocks') {
-                targetOutbound = outbounds[i];
-                break;
-            }
-        }
-        if (!targetOutbound) return null;
-
-        var protocol = targetOutbound.protocol;
-        var stream = targetOutbound.streamSettings || {};
-        var network = stream.network === 'raw' ? 'tcp' : (stream.network || 'tcp');
-        var security = stream.security || 'none';
-
-        var address = '', port = 443, passwordOrId = '', flow = '', method = '';
-
-        if (protocol === 'vless') {
-            var vnext = targetOutbound.settings && targetOutbound.settings.vnext && targetOutbound.settings.vnext[0];
-            if (!vnext) return null;
-            address = vnext.address; port = vnext.port;
-            passwordOrId = vnext.users && vnext.users[0] && vnext.users[0].id;
-            flow = (vnext.users && vnext.users[0] && vnext.users[0].flow) || '';
-        } else if (protocol === 'trojan' || protocol === 'shadowsocks') {
-            var servers = targetOutbound.settings && targetOutbound.settings.servers && targetOutbound.settings.servers[0];
-            if (!servers) return null;
-            address = servers.address; port = servers.port;
-            passwordOrId = servers.password;
-            if (protocol === 'shadowsocks') { method = servers.method || 'aes-256-gcm'; }
-        }
-
-        var uri = '';
-        if (protocol === 'vless') {
-            uri = 'vless://' + passwordOrId + '@' + address + ':' + port + '?type=' + network + '&security=' + security;
-            if (flow) uri += '&flow=' + encodeURIComponent(flow);
-        } else if (protocol === 'trojan') {
-            uri = 'trojan://' + passwordOrId + '@' + address + ':' + port + '?type=' + network + '&security=' + security;
-        } else if (protocol === 'shadowsocks') {
-            var authStr = encodeURIComponent(method) + ':' + encodeURIComponent(passwordOrId);
-            uri = 'ss://' + authStr + '@' + address + ':' + port;
-        }
-
-        if (protocol === 'vless' || protocol === 'trojan') {
-            if (security === 'reality' && stream.realitySettings) {
-                var rs = stream.realitySettings;
-                if (rs.publicKey) uri += '&pbk=' + encodeURIComponent(rs.publicKey);
-                if (rs.serverName) uri += '&sni=' + encodeURIComponent(rs.serverName);
-                if (rs.shortId) uri += '&sid=' + encodeURIComponent(rs.shortId);
-                if (rs.fingerprint) uri += '&fp=' + encodeURIComponent(rs.fingerprint);
-                if (rs.spiderX) uri += '&spx=' + encodeURIComponent(rs.spiderX);
-            } else if (security === 'tls' && stream.tlsSettings) {
-                var ts = stream.tlsSettings;
-                if (ts.serverName) uri += '&sni=' + encodeURIComponent(ts.serverName);
-                if (ts.fingerprint) uri += '&fp=' + encodeURIComponent(ts.fingerprint);
-                if (ts.alpn && Array.isArray(ts.alpn)) uri += '&alpn=' + encodeURIComponent(ts.alpn.join(','));
-            }
-
-            if (stream.grpcSettings) {
-                if (stream.grpcSettings.serviceName) uri += '&serviceName=' + encodeURIComponent(stream.grpcSettings.serviceName);
-                if (stream.grpcSettings.multiMode) uri += '&mode=multi';
-            }
-            if (network === 'ws' && stream.wsSettings) {
-                if (stream.wsSettings.path) uri += '&path=' + encodeURIComponent(stream.wsSettings.path);
-                if (stream.wsSettings.headers && stream.wsSettings.headers.Host) uri += '&host=' + encodeURIComponent(stream.wsSettings.headers.Host);
-            }
-            var extraTransport = stream.xhttpSettings || stream.splithttpSettings || stream.httpupgradeSettings;
-            if (extraTransport) {
-                if (extraTransport.path) uri += '&path=' + encodeURIComponent(extraTransport.path);
-                if (extraTransport.host) uri += '&host=' + encodeURIComponent(extraTransport.host);
-            }
-        }
-
-        var remarks = jsonObj.remarks || (jsonObj.meta && jsonObj.meta.serverDescription) || ('JSON ' + protocol.toUpperCase());
-        uri += '#' + encodeURIComponent(remarks);
-        return uri;
-    } catch (e) { return null; }
-}
-
-function UniversalParser(text) {
-    if (!text) return null;
-    text = text.trim();
-
-    if (text.indexOf('[Interface]') !== -1 && text.indexOf('[Peer]') !== -1) {
-        try {
-            var localIpMatch = text.match(/Address\s*=\s*([0-9\.\/]+)/i);
-            var endpointMatch = text.match(/Endpoint\s*=\s*([a-zA-Z0-9\.\-]+):(\d+)/i);
-
-            var cleanedConfig = text.split('\n').filter(function(line) {
-                return !/^(Address|DNS|MTU|PostUp|PostDown|PreUp|PreDown)\s*=/i.test(line.trim());
-            }).join('\n');
-
-            if (localIpMatch && endpointMatch) {
-                return {
-                    type: 'amneziawg',
-                    local_ip: localIpMatch[1],
-                    server: endpointMatch[1],
-                    server_port: parseInt(endpointMatch[2], 10),
-                    raw_config: cleanedConfig
-                };
-            }
-        } catch (e) { return null; }
-    }
-
-    if (text.indexOf('vless://') === 0) {
-        try {
-            var u = urlModule.parse(text, true);
-            var outbound = { type: 'vless', server: u.hostname, server_port: parseInt(u.port, 10) || 443, uuid: u.auth || '' };
-            var q = u.query;
-
-            if (q.flow) outbound.flow = q.flow;
-
-            var rawSni = q.sni || u.hostname;
-            var cleanSni = rawSni ? rawSni.split(',')[0].trim() : u.hostname;
-
-            if (q.type === 'ws') {
-                outbound.transport = { type: 'ws', path: q.path || '/', headers: { Host: q.host || cleanSni } };
-            } else if (q.type === 'grpc') {
-                outbound.transport = { type: 'grpc', service_name: q.serviceName || q.path || '', multi_mode: q.mode === 'multi' };
-            } else if (q.type === 'xhttp' || q.type === 'http' || q.type === 'httpupgrade') {
-                outbound.transport = { type: q.type, path: q.path || '/' };
-                var httpHost = q.host || cleanSni;
-                if (httpHost) outbound.transport.host = [httpHost];
-            }
-
-            if (q.security === 'reality') {
-                outbound.tls = {
-                    enabled: true,
-                    server_name: cleanSni,
-                    utls: { fingerprint: q.fp || 'firefox' },
-                    reality: { enabled: true, public_key: q.pbk || '' }
-                };
-                if (typeof q.sid !== 'undefined') outbound.tls.reality.short_id = q.sid;
-                if (typeof q.spx !== 'undefined') outbound.tls.reality.spider_x = q.spx;
-            } else if (q.security === 'tls') {
-                outbound.tls = { enabled: true, server_name: cleanSni, utls: { fingerprint: q.fp || 'firefox' } };
-            }
-            if (q.alpn && outbound.tls) {
-                outbound.tls.alpn = q.alpn.split(',').map(function(s) { return s.trim(); });
-            }
-            return outbound;
-        } catch (e) { return null; }
-    }
-
-    if (text.indexOf('trojan://') === 0) {
-        try {
-            var u4 = urlModule.parse(text, true); var q4 = u4.query;
-            var outbound4 = { type: 'trojan', server: u4.hostname, server_port: parseInt(u4.port, 10) || 443, password: u4.auth || '' };
-
-            var rawSni4 = q4.sni || u4.hostname;
-            var cleanSni4 = rawSni4 ? rawSni4.split(',')[0].trim() : u4.hostname;
-
-            if (q4.type === 'ws') {
-                outbound4.transport = { type: 'ws', path: q4.path || '/', headers: { Host: q4.host || cleanSni4 } };
-            } else if (q4.type === 'grpc') {
-                outbound4.transport = { type: 'grpc', service_name: q4.serviceName || q4.path || '', multi_mode: q4.mode === 'multi' };
-            } else if (q4.type === 'xhttp' || q4.type === 'http' || q4.type === 'httpupgrade') {
-                outbound4.transport = { type: q4.type, path: q4.path || '/' };
-                var httpHost4 = q4.host || cleanSni4;
-                if (httpHost4) outbound4.transport.host = [httpHost4];
-            }
-
-            outbound4.tls = { enabled: true, server_name: cleanSni4 };
-            if (q4.fp) outbound4.tls.utls = { fingerprint: q4.fp };
-            if (q4.alpn && outbound4.tls) {
-                outbound4.tls.alpn = q4.alpn.split(',').map(function(s) { return s.trim(); });
-            }
-            return outbound4;
-        } catch (e) { return null; }
-    }
-
-    if (text.indexOf('ss://') === 0) {
-        try {
-            var u5 = urlModule.parse(text); var authStr = u5.auth || ''; var method = '', pass = '';
-            if (authStr.indexOf(':') !== -1) {
-                var parts = authStr.split(':'); method = decodeURIComponent(parts[0]); pass = decodeURIComponent(parts.slice(1).join(':'));
-            } else {
-                var b64 = decodeBase64(authStr);
-                if (b64.indexOf(':') !== -1) { var parts2 = b64.split(':'); method = parts2[0]; pass = parts2.slice(1).join(':'); }
-            }
-            return { type: 'shadowsocks', server: u5.hostname, server_port: parseInt(u5.port, 10) || 8388, method: method || 'aes-256-gcm', password: pass };
-        } catch (e) { return null; }
-    }
-
-    if (text.indexOf('socks5://') === 0) {
-        try {
-            var u3 = urlModule.parse(text); var auth3 = u3.auth ? u3.auth.split(':') : ['', ''];
-            return { type: 'socks', server: u3.hostname, server_port: parseInt(u3.port, 10) || 1080, username: auth3[0] ? decodeURIComponent(auth3[0]) : '', password: auth3[1] ? decodeURIComponent(auth3[1]) : '' };
-        } catch (e) { return null; }
-    }
-
-    return null;
-}
-
-function generateXrayConfig(outbound, bindUplink) {
-    var config = {
-        log: { loglevel: 'warning' },
-        dns: {
-            queryStrategy: 'UseIPv4',
-            servers: ['8.8.8.8', '1.1.1.1', 'localhost']
-        },
-        inbounds: [{
-            tag: 'tun-in',
-            protocol: 'tun',
-            settings: {
-                name: 'tun0',
-                mtu: 1500
-            },
-            sniffing: { enabled: true, destOverride: ['http', 'tls', 'quic'], routeOnly: false }
-        }],
-        outbounds: [],
-        policy: {
-            levels: { '8': { connIdle: 300, downlinkOnly: 1, handshake: 4, uplinkOnly: 1 } },
-            system: { statsOutboundUplink: true, statsOutboundDownlink: true }
-        },
-        routing: {
-            domainStrategy: 'IPIfNonMatch',
-            rules: [
-                { type: 'field', network: 'udp', port: '443', outboundTag: 'block' },
-                { type: 'field', ip: ['::/0'], outboundTag: 'block' },
-                { type: 'field', ip: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8'], outboundTag: 'direct' }
-            ]
-        }
-    };
-
-    var mainOutbound = { protocol: outbound.type, settings: {}, tag: 'proxy' };
-    mainOutbound.mux = { concurrency: -1, enabled: false };
-
-    var netType = 'tcp';
-    if (outbound.transport) {
-        netType = outbound.transport.type;
-        if (netType === 'xhttp') { netType = 'splithttp'; }
-    }
-
-    if (outbound.type === 'vless') {
-        var finalFlow = outbound.flow || '';
-        mainOutbound.settings.vnext = [{ address: outbound.server, port: outbound.server_port, users: [{ id: outbound.uuid, encryption: 'none', flow: finalFlow, level: 8 }] }];
-    } else if (outbound.type === 'trojan') {
-        mainOutbound.settings.servers = [{ address: outbound.server, port: outbound.server_port, password: outbound.password, level: 8 }];
-    } else if (outbound.type === 'shadowsocks') {
-        mainOutbound.settings.servers = [{ address: outbound.server, port: outbound.server_port, method: outbound.method, password: outbound.password, level: 8 }];
-    } else if (outbound.type === 'socks') {
-        mainOutbound.settings.servers = [{ address: outbound.server, port: outbound.server_port, level: 8 }];
-        if (outbound.username && outbound.password) { mainOutbound.settings.servers[0].users = [{ user: outbound.username, pass: outbound.password, level: 8 }]; }
-    }
-
-    var stream = {
-        network: netType,
-        security: outbound.tls ? (outbound.tls.reality ? 'reality' : 'tls') : 'none'
-    };
-
-    if (netType === 'tcp') { stream.tcpSettings = { header: { type: 'none' } }; }
-
-    if (outbound.tls) {
-        if (outbound.tls.reality) {
-            stream.realitySettings = {
-                fingerprint: outbound.tls.utls ? outbound.tls.utls.fingerprint : 'firefox',
-                serverName: outbound.tls.server_name,
-                publicKey: outbound.tls.reality.public_key
-            };
-            if (outbound.tls.reality.short_id) stream.realitySettings.shortId = outbound.tls.reality.short_id;
-            if (outbound.tls.reality.spider_x && outbound.tls.reality.spider_x !== '/') stream.realitySettings.spiderX = outbound.tls.reality.spider_x;
-        } else {
-            stream.tlsSettings = { serverName: outbound.tls.server_name };
-            if (outbound.tls.utls) stream.tlsSettings.fingerprint = outbound.tls.utls.fingerprint;
-            if (outbound.tls.alpn) stream.tlsSettings.alpn = outbound.tls.alpn;
-        }
-    }
-
-    if (outbound.transport) {
-        if (outbound.transport.type === 'ws') {
-            stream.wsSettings = { path: outbound.transport.path };
-            if (outbound.transport.headers && outbound.transport.headers.Host) stream.wsSettings.headers = { Host: outbound.transport.headers.Host };
-        } else if (outbound.transport.type === 'grpc') {
-            stream.grpcSettings = { serviceName: outbound.transport.service_name || '', multiMode: outbound.transport.multi_mode || false };
-        } else if (outbound.transport.type === 'xhttp' || outbound.transport.type === 'splithttp') {
-            stream.splithttpSettings = { path: outbound.transport.path, host: outbound.transport.host ? outbound.transport.host[0] : '' };
-        } else if (outbound.transport.type === 'httpupgrade') {
-            stream.httpupgradeSettings = { path: outbound.transport.path, host: outbound.transport.host ? outbound.transport.host[0] : '' };
-        }
-    }
-
-    mainOutbound.streamSettings = stream;
-    config.outbounds.push(mainOutbound);
-    config.outbounds.push({ protocol: 'freedom', tag: 'direct' });
-    config.outbounds.push({ protocol: 'blackhole', tag: 'block' });
-
-    if (bindUplink) {
-        for (var oi = 0; oi < config.outbounds.length; oi++) {
-            var ob = config.outbounds[oi];
-            if (ob.protocol !== 'blackhole') {
-                ob.streamSettings = ob.streamSettings || {};
-                ob.streamSettings.sockopt = ob.streamSettings.sockopt || {};
-                ob.streamSettings.sockopt.interface = '__PROXYTUNE_UPLINK__';
-            }
-        }
-    }
-
-    return config;
-}
-
-// === ГЕНЕРАЦИЯ СТАРТОВОГО СКРИПТА ===
-function prepareStartScript(link, callback) {
-    var outbound = UniversalParser(link || currentLink);
-    if (!outbound) return callback(new Error('Добавьте ссылку или JSON вашего VPN-провайдера'));
-
-    var serverHostname = outbound.server || '';
-    if (!/^[a-zA-Z0-9._:-]+$/.test(serverHostname)) {
-        return callback(new Error('Недопустимое имя VPN-сервера'));
-    }
-
-    dns.lookup(serverHostname, 4, function(err, address) {
-        if (err || !address) {
-            return callback(new Error('Ошибка DNS: не удалось определить IP для ' + serverHostname));
-        }
-
-        var resolvedIp = address;
-        outbound.server = resolvedIp;
-
-        try {
-            if (!writeWatchdog()) {
-                return callback(new Error('Не удалось создать watchdog.sh'));
-            }
-
-            var startCmds = [];
-            startCmds.push('#!/bin/sh');
-            startCmds.push('echo \'========================================\' > ' + START_LOG);
-            startCmds.push('chmod 644 ' + START_LOG + ' 2>/dev/null || true');
-            startCmds.push('echo \'ProxyTune VPN START - \' $(date) >> ' + START_LOG);
-            startCmds.push('if ip route | grep -E \'^(0.0.0.0/1|128.0.0.0/1)\' | grep -v -E \'dev (tun0|awg0) \' >/dev/null; then echo \'[ERROR] Остановите другой VPN перед запуском\' >> ' + START_LOG + '; exit 1; fi');
-            startCmds.push('VPN_START_OK=0');
-            startCmds.push('cleanup_failed_start() { if [ "$VPN_START_OK" != "1" ]; then ' + buildStopCommand(false) + '; fi; }');
-            startCmds.push('trap cleanup_failed_start EXIT');
-            startCmds.push('echo \'========================================\' >> ' + START_LOG);
-
-            startCmds.push('WP=$(cat ' + WATCHDOG_PID_FILE + ' 2>/dev/null); if [ -n "$WP" ]; then kill -9 $WP 2>/dev/null || true; fi');
-            startCmds.push('OLD_PID=$(cat ' + PID_FILE + ' 2>/dev/null)');
-            startCmds.push('if [ -n "$OLD_PID" ]; then kill -9 $OLD_PID 2>/dev/null || true; fi');
-            startCmds.push('killall -9 ' + xrayExec + ' ' + awgGoExec + ' 2>/dev/null || true');
-            startCmds.push('ip link delete tun0 2>/dev/null || true');
-            startCmds.push('ip link delete awg0 2>/dev/null || true');
-            startCmds.push('rm -f /var/run/wireguard/awg0.sock 2>/dev/null || true');
-            startCmds.push('iptables -t nat -D POSTROUTING -o tun0 -j MASQUERADE 2>/dev/null || true');
-            startCmds.push('iptables -t nat -D POSTROUTING -o awg0 -j MASQUERADE 2>/dev/null || true');
-            startCmds.push('rm -f ' + DIE_FLAG + ' ' + RUN_FLAG + ' ' + PID_FILE + ' ' + WATCHDOG_PID_FILE + ' ' + RUNTIME_PATH + '/xray.log');
-
-            startCmds.push('echo \'[INFO] Proxy Host: ' + serverHostname + '\' >> ' + START_LOG);
-            startCmds.push('echo \'[INFO] Resolved IP: ' + resolvedIp + '\' >> ' + START_LOG);
-
-            // Не трогаем lo, чтобы не ломать локальные службы webOS
-            startCmds.push('if [ ! -f ' + IPV6_BACKUP_FILE + ' ]; then for key in net.ipv6.conf.all.disable_ipv6 net.ipv6.conf.default.disable_ipv6; do VAL=$(sysctl -n $key 2>/dev/null); if [ -n "$VAL" ]; then echo "$key $VAL"; fi; done > ' + IPV6_BACKUP_FILE + '; fi');
-            startCmds.push('sysctl -w net.ipv6.conf.all.disable_ipv6=1 >/dev/null 2>&1 || true');
-            startCmds.push('sysctl -w net.ipv6.conf.default.disable_ipv6=1 >/dev/null 2>&1 || true');
-            startCmds.push('echo \'[OK] Протокол IPv6 отключен\' >> ' + START_LOG);
-
-            startCmds.push('GW=$(ip route | awk \'/^default/ {for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}\')');
-            startCmds.push('IFACE=$(ip route | awk \'/^default/ {for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}\')');
-            startCmds.push('if [ -n "$GW" ] && [ -n "$IFACE" ]; then');
-            startCmds.push('  (ip route replace ' + resolvedIp + ' via $GW dev $IFACE 2>/dev/null || ip route add ' + resolvedIp + ' via $GW dev $IFACE 2>/dev/null) && echo ' + resolvedIp + ' > ' + ENDPOINT_ROUTE_FILE);
-            startCmds.push('elif [ -n "$IFACE" ]; then');
-            startCmds.push('  (ip route replace ' + resolvedIp + ' dev $IFACE 2>/dev/null || ip route add ' + resolvedIp + ' dev $IFACE 2>/dev/null) && echo ' + resolvedIp + ' > ' + ENDPOINT_ROUTE_FILE);
-            startCmds.push('else');
-            startCmds.push('  (ip route replace ' + resolvedIp + ' dev eth0 2>/dev/null || ip route add ' + resolvedIp + ' dev eth0 2>/dev/null) && echo ' + resolvedIp + ' > ' + ENDPOINT_ROUTE_FILE);
-            startCmds.push('fi');
-
-            if (outbound.type === 'amneziawg') {
-                fs.writeFileSync(AWG_CONFIG_PATH, outbound.raw_config);
-                startCmds.push('chmod 755 ' + BIN_AWG_GO + ' ' + BIN_AWG_TOOL);
-                startCmds.push('echo \'[START] Запуск AmneziaWG...\' >> ' + START_LOG);
-
-                startCmds.push('mkdir -p /var/run/wireguard 2>/dev/null || true');
-                startCmds.push('export WG_I_PREFER_BUGGY_USERSPACE_TO_POLISHED_KMOD=1');
-                startCmds.push('export AWG_I_PREFER_BUGGY_USERSPACE_TO_POLISHED_KMOD=1');
-                startCmds.push('> ' + RUNTIME_PATH + '/xray.log');
-                startCmds.push('chmod 644 ' + RUNTIME_PATH + '/xray.log 2>/dev/null || true');
-
-                startCmds.push('nohup ' + BIN_AWG_GO + ' -f awg0 </dev/null >> ' + RUNTIME_PATH + '/xray.log 2>&1 &');
-                startCmds.push('AWG_PID=$!');
-                startCmds.push('echo $AWG_PID > ' + PID_FILE);
-
-                startCmds.push('W=0; while [ $W -lt 10 ]; do');
-                startCmds.push('  if ! kill -0 $AWG_PID 2>/dev/null; then echo \'[ERROR] AmneziaWG упал сразу после запуска!\' >> ' + START_LOG + '; exit 1; fi');
-                startCmds.push('  if ip link show awg0 >/dev/null 2>&1; then break; fi');
-                startCmds.push('  sleep 1; W=$((W+1))');
-                startCmds.push('done');
-
-                startCmds.push(BIN_AWG_TOOL + ' setconf awg0 ' + AWG_CONFIG_PATH + ' >> ' + START_LOG + ' 2>&1 || exit 1');
-                var awgIp = outbound.local_ip.indexOf('/') !== -1 ? outbound.local_ip : (outbound.local_ip + '/24');
-                startCmds.push('ip addr add ' + awgIp + ' dev awg0 >> ' + START_LOG + ' 2>&1 || exit 1');
-                startCmds.push('ip link set awg0 mtu 1280 up >> ' + START_LOG + ' 2>&1 || exit 1');
-
-                startCmds.push('ip route add 0.0.0.0/1 dev awg0 >> ' + START_LOG + ' 2>&1 || exit 1');
-                startCmds.push('ip route add 128.0.0.0/1 dev awg0 >> ' + START_LOG + ' 2>&1 || exit 1');
-                startCmds.push('iptables -t nat -A POSTROUTING -o awg0 -j MASQUERADE 2>/dev/null || true');
-                startCmds.push('echo \'[OK] Интерфейс awg0 поднят и настроен\' >> ' + START_LOG);
-            } else {
-                fs.writeFileSync(CONFIG_PATH, JSON.stringify(generateXrayConfig(outbound, true), null, 2));
-                startCmds.push('case "$IFACE" in \'\'|*[!a-zA-Z0-9_.:-]*) echo \'[ERROR] Не удалось определить сетевой интерфейс (IFACE)\' >> ' + START_LOG + '; exit 1;; esac');
-                startCmds.push('sed "s/__PROXYTUNE_UPLINK__/$IFACE/g" ' + CONFIG_PATH + ' > ' + RUNTIME_CONFIG_PATH);
-                startCmds.push('chmod 600 ' + RUNTIME_CONFIG_PATH + ' 2>/dev/null || true');
-                startCmds.push('chmod 755 ' + BIN_XRAY);
-
-                startCmds.push('echo \'[INFO] Проверка конфигурации Xray...\' >> ' + START_LOG);
-                startCmds.push(BIN_XRAY + ' run -test -config ' + RUNTIME_CONFIG_PATH + ' >> ' + START_LOG + ' 2>&1');
-                startCmds.push('if [ $? -ne 0 ]; then exit 1; fi');
-
-                startCmds.push('echo \'[START] Запуск Xray...\' >> ' + START_LOG);
-                startCmds.push('> ' + RUNTIME_PATH + '/xray.log');
-                startCmds.push('chmod 644 ' + RUNTIME_PATH + '/xray.log 2>/dev/null || true');
-                startCmds.push('nohup ' + BIN_XRAY + ' run -config ' + RUNTIME_CONFIG_PATH + ' </dev/null > ' + RUNTIME_PATH + '/xray.log 2>&1 &');
-                startCmds.push('X_PID=$!');
-                startCmds.push('echo $X_PID > ' + PID_FILE);
-
-                startCmds.push('W=0; while [ $W -lt 10 ]; do');
-                startCmds.push('  if ! kill -0 $X_PID 2>/dev/null; then echo \'[ERROR] Xray упал сразу после запуска! Порт занят или ошибка конфига.\' >> ' + START_LOG + '; exit 1; fi');
-                startCmds.push('  if ip link show tun0 >/dev/null 2>&1; then break; fi');
-                startCmds.push('  sleep 1; W=$((W+1))');
-                startCmds.push('done');
-
-                startCmds.push('ip link set tun0 mtu 1500 up >> ' + START_LOG + ' 2>&1 || exit 1');
-                startCmds.push('ip addr add 198.18.0.1/24 dev tun0 >> ' + START_LOG + ' 2>&1 || exit 1');
-                startCmds.push('ip route add 0.0.0.0/1 dev tun0 >> ' + START_LOG + ' 2>&1 || exit 1');
-                startCmds.push('ip route add 128.0.0.0/1 dev tun0 >> ' + START_LOG + ' 2>&1 || exit 1');
-                startCmds.push('iptables -t nat -A POSTROUTING -o tun0 -j MASQUERADE 2>/dev/null || true');
-                startCmds.push('echo \'[OK] Интерфейс tun0 поднят и настроен (uplink: \'$IFACE\')\' >> ' + START_LOG);
-            }
-
-            startCmds.push('VPN_START_OK=1');
-            startCmds.push('touch ' + RUN_FLAG);
-            startCmds.push('chmod 644 ' + RUN_FLAG + ' 2>/dev/null || true');
-            startCmds.push('nohup sh ' + WATCHDOG_SCRIPT + ' </dev/null >> ' + START_LOG + ' 2>&1 &');
-            startCmds.push('echo $! > ' + WATCHDOG_PID_FILE);
-            startCmds.push('echo \'========================================\' >> ' + START_LOG);
-            startCmds.push('echo \'[OK] VPN УСПЕШНО ЗАПУЩЕН!\' >> ' + START_LOG);
-
-            fs.writeFileSync(START_SCRIPT, startCmds.join('\n'));
-            try { fs.chmodSync(START_SCRIPT, 493); } catch (ce) {}
-            callback(null, 'sh ' + START_SCRIPT);
-        } catch (innerE) {
-            callback(innerE);
-        }
-    });
+    execRoot(cmds.join('; '), function() {
+        if (!fs.existsSync(RUNTIME_PATH)) { try { fs.mkdirSync(RUNTIME_PATH, 448); } catch (e) {} }
+        if (!fs.existsSync(SAVE_PATH)) { try { fs.mkdirSync(SAVE_PATH, 448); } catch (e) {} }
+        try { fs.chmodSync(MODERN_CURL, 493); } catch (e) {}
+        onReady();
+    }, 5000);
 }
 
 function findLinkIndex(linkStr) {
@@ -781,7 +223,7 @@ function initAndListen() {
     }
 
     // 2. Watchdog
-    writeWatchdog();
+    vpnScripts.writeWatchdog();
 
     // 3. Загрузка сохранённой ссылки и истории
     if (fs.existsSync(LINK_FILE)) {
@@ -789,9 +231,9 @@ function initAndListen() {
             currentLink = fs.readFileSync(LINK_FILE, 'utf8').trim();
             if (currentLink) {
                 hasLink = true;
-                var bootOutbound = UniversalParser(currentLink);
+                var bootOutbound = parsers.UniversalParser(currentLink);
                 if (bootOutbound && bootOutbound.type !== 'amneziawg') {
-                    fs.writeFileSync(CONFIG_PATH, JSON.stringify(generateXrayConfig(bootOutbound, false), null, 2));
+                    fs.writeFileSync(CONFIG_PATH, JSON.stringify(xrayConfig.generateXrayConfig(bootOutbound, false, splitRules.getEffectiveDomains()), null, 2));
                 }
             }
         } catch (e) {}
@@ -806,8 +248,8 @@ function initAndListen() {
                 if (typeof parsed[hi] === 'string') { linkHistory.push({ link: parsed[hi], fav: false }); }
                 else if (parsed[hi] && parsed[hi].link) { linkHistory.push(parsed[hi]); }
             }
-            if (linkHistory.length > 8) {
-                linkHistory = linkHistory.slice(0, 8);
+            if (linkHistory.length > MAX_HISTORY) {
+                linkHistory = linkHistory.slice(0, MAX_HISTORY);
             }
         } catch (e) { linkHistory = []; }
     }
@@ -827,7 +269,7 @@ function initAndListen() {
             if (fs.existsSync(LINK_FILE)) {
                 var savedLink = fs.readFileSync(LINK_FILE, 'utf8').trim();
                 if (savedLink) {
-                    prepareStartScript(savedLink, function(err, cmd) {
+                    vpnScripts.prepareStartScript(savedLink, function(err, cmd) {
                         if (!err && cmd) {
                             execRoot(cmd, function() {});
                         }
@@ -916,6 +358,69 @@ function initAndListen() {
             return;
         }
 
+        if (req.method === 'GET' && req.url === '/split-status') {
+            sendJson(res, 200, splitRules.getStatus());
+            return;
+        }
+
+        if (req.method === 'POST' && req.url === '/toggle-split') {
+            var bodySplit = ''; req.on('data', function(c) { bodySplit += c; });
+            req.on('end', function() {
+                try {
+                    if (fs.existsSync(RUN_FLAG)) {
+                        return sendJson(res, 400, { success: false, error: 'Остановите VPN перед изменением настроек' });
+                    }
+                    var data = JSON.parse(bodySplit || '{}');
+                    var st = splitRules.setEnabled(!!data.enable);
+                    sendJson(res, 200, {
+                        success: true,
+                        enabled: st.enabled,
+                        version: st.version,
+                        domainCount: st.domainCount
+                    });
+                } catch (e) {
+                    sendJson(res, 400, { success: false, error: e.message });
+                }
+            });
+            return;
+        }
+
+        if (req.method === 'POST' && req.url === '/split-custom') {
+            var bodyCustom = ''; req.on('data', function(c) { bodyCustom += c; });
+            req.on('end', function() {
+                try {
+                    var data = JSON.parse(bodyCustom || '{}');
+                    var st = splitRules.setCustomDomains(Array.isArray(data.domains) ? data.domains : []);
+                    sendJson(res, 200, {
+                        success: true,
+                        status: st,
+                        needRestart: fs.existsSync(RUN_FLAG)
+                    });
+                } catch (e) {
+                    sendJson(res, 400, { success: false, error: e.message });
+                }
+            });
+            return;
+        }
+
+        if (req.method === 'POST' && req.url === '/split-disabled') {
+            var bodyDisabled = ''; req.on('data', function(c) { bodyDisabled += c; });
+            req.on('end', function() {
+                try {
+                    var data = JSON.parse(bodyDisabled || '{}');
+                    var st = splitRules.setDisabledDomains(Array.isArray(data.domains) ? data.domains : []);
+                    sendJson(res, 200, {
+                        success: true,
+                        status: st,
+                        needRestart: fs.existsSync(RUN_FLAG)
+                    });
+                } catch (e) {
+                    sendJson(res, 400, { success: false, error: e.message });
+                }
+            });
+            return;
+        }
+
         if (req.method === 'GET' && req.url === '/') {
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
             try { var html = fs.readFileSync(BASE_PATH + '/phone.html', 'utf8'); res.end(html); }
@@ -924,6 +429,11 @@ function initAndListen() {
         }
         if (req.method === 'GET' && req.url === '/css/phone.css') {
             try { var css = fs.readFileSync(BASE_PATH + '/css/phone.css', 'utf8'); res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' }); res.end(css); }
+            catch (e) { res.writeHead(404); res.end(''); }
+            return;
+        }
+        if (req.method === 'GET' && req.url === '/js/phone.js') {
+            try { var js = fs.readFileSync(BASE_PATH + '/js/phone.js', 'utf8'); res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' }); res.end(js); }
             catch (e) { res.writeHead(404); res.end(''); }
             return;
         }
@@ -937,6 +447,7 @@ function initAndListen() {
             var isRunning = fs.existsSync(RUN_FLAG);
             var tvIp = '';
             var isAutoEnabled = fs.existsSync(AUTOSTART_FLAG);
+            var splitStat = splitRules.getStatus();
 
             try {
                 var interfaces = os.networkInterfaces();
@@ -945,20 +456,24 @@ function initAndListen() {
                     var iface = interfaces[devName];
                     for (var ii = 0; ii < iface.length; ii++) {
                         var alias = iface[ii];
-                        if (alias.family === 'IPv4' && alias.address !== '127.0.0.1' && !alias.internal) { tvIp = alias.address; break; }
+                        if ((alias.family === 'IPv4' || alias.family === 4) && alias.address !== '127.0.0.1' && !alias.internal) { tvIp = alias.address; break; }
                     }
                     if (tvIp) break;
                 }
             } catch (e) {}
 
             sendJson(res, 200, {
+                hasRoot: true,
                 running: isRunning,
                 hasLink: hasLink,
                 link: currentLink,
                 ip: tvIp,
                 history: linkHistory,
                 pendingAction: pendingAction,
-                autostart: isAutoEnabled
+                autostart: isAutoEnabled,
+                splitRu: splitStat.enabled,
+                splitVersion: splitStat.version,
+                splitCount: splitStat.domainCount
             });
             return;
         }
@@ -1005,9 +520,9 @@ function initAndListen() {
                                         }
                                         if (validLinks.length > 0) isJsonProcessed = true;
                                     } else {
-                                        var jsonArray = expandJsonProfiles(parsedJson);
+                                        var jsonArray = parsers.expandJsonProfiles(parsedJson);
                                         for (var k = 0; k < jsonArray.length; k++) {
-                                            var generatedUri = convertJsonToUri(jsonArray[k]);
+                                            var generatedUri = parsers.convertJsonToUri(jsonArray[k]);
                                             if (generatedUri) {
                                                 var nameJson = 'JSON Сервер';
                                                 var hashIdxJson = generatedUri.indexOf('#');
@@ -1029,7 +544,7 @@ function initAndListen() {
                                 if (text.indexOf('://') === -1 && text.indexOf('{') === -1 && text.indexOf('[Interface]') === -1) {
                                     var cleanBase64 = text.replace(/[\r\n\s]/g, '').replace(/-/g, '+').replace(/_/g, '/');
                                     while (cleanBase64.length % 4 !== 0) cleanBase64 += '=';
-                                    var tempDecoded = decodeBase64(cleanBase64);
+                                    var tempDecoded = parsers.decodeBase64(cleanBase64);
                                     if (tempDecoded) decoded = tempDecoded;
                                 }
 
@@ -1270,7 +785,7 @@ function initAndListen() {
                     if (inputStr.indexOf('{') === 0) {
                         try {
                             var parsedJson = JSON.parse(inputStr);
-                            var converted = convertJsonToUri(parsedJson);
+                            var converted = parsers.convertJsonToUri(parsedJson);
                             if (converted) { data.link = converted; }
                             else { return sendJson(res, 400, { success: false, error: 'invalid_json_config' }); }
                         } catch (err) { return sendJson(res, 400, { success: false, error: 'invalid_json_format' }); }
@@ -1280,7 +795,7 @@ function initAndListen() {
 
                     var existingIdx = findLinkIndex(data.link);
                     if (existingIdx === -1) {
-                        if (linkHistory.length >= 8) {
+                        if (linkHistory.length >= MAX_HISTORY) {
                             var removed = false;
                             for (var ri = linkHistory.length - 1; ri >= 0; ri--) { if (!linkHistory[ri].fav) { linkHistory.splice(ri, 1); removed = true; break; } }
                             if (!removed) { return sendJson(res, 400, { success: false, error: 'limit_fav' }); }
@@ -1387,7 +902,7 @@ function initAndListen() {
             req.on('end', function() {
                 try {
                     var data = JSON.parse(body2 || '{}');
-                    prepareStartScript(data.link || currentLink, function(err, command) {
+                    vpnScripts.prepareStartScript(data.link || currentLink, function(err, command) {
                         if (err) return sendJson(res, 400, { success: false, error: err.message });
                         sendJson(res, 200, { success: true, command: command });
                     });
@@ -1399,7 +914,7 @@ function initAndListen() {
         if (req.method === 'POST' && req.url === '/start-vpn') {
             if (isBusy) return sendJson(res, 400, { success: false, error: 'Операция уже выполняется' });
             isBusy = true;
-            prepareStartScript(currentLink, function(err, cmd) {
+            vpnScripts.prepareStartScript(currentLink, function(err, cmd) {
                 if (err) { isBusy = false; return sendJson(res, 400, { success: false, error: err.message }); }
                 execRoot(cmd, function(execErr) {
                     isBusy = false;
@@ -1419,7 +934,7 @@ function initAndListen() {
             isBusy = true;
 
             function runFallbackStop() {
-                var stopCmd = buildStopCommand(true);
+                var stopCmd = vpnScripts.buildStopCommand(true);
                 try {
                     fs.writeFileSync(STOP_SCRIPT, '#!/bin/sh\n' + stopCmd + '\n');
                     try { fs.chmodSync(STOP_SCRIPT, 493); } catch (ce) {}
@@ -1474,7 +989,7 @@ function initAndListen() {
                     var data = JSON.parse(bodyPing);
                     var link = data.link;
                     if (!link) return sendJson(res, 400, { success: false, error: 'No link' });
-                    var outbound = UniversalParser(link);
+                    var outbound = parsers.UniversalParser(link);
                     if (!outbound || !outbound.server) return sendJson(res, 400, { success: false, error: 'Parse error' });
 
                     var host = outbound.server; var port = outbound.server_port || 443;
