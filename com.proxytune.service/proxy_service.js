@@ -13,7 +13,6 @@ var zlib = require('zlib');
 var crypto = require('crypto');
 
 var parsers = require('./lib/parsers');
-var xrayConfig = require('./lib/xray_config');
 var createVpnScripts = require('./lib/vpn_scripts').createVpnScripts;
 var createSplitRules = require('./lib/split_rules').createSplitRules;
 
@@ -25,14 +24,19 @@ try {
 var APP_ID = 'com.proxytune';
 var SERVICE_ID = 'com.proxytune.service';
 var MAX_HISTORY = 16;
+var MAX_SUBSCRIPTIONS = 6;
+
+var SUB_USER_AGENT = 'Happ/4.7.1';
+var SUB_DEVICE_OS = 'webOS';
+var SUB_VER_OS = 'SmartTV';
+var SUB_DEVICE_MODEL = 'LG TV (ProxyTune)';
 
 var BASE_PATH = __dirname;
 var IS_ROOT_PROCESS = (typeof process.getuid === 'function') && (process.getuid() === 0);
 
-var arch = os.arch();
-var xrayExec = (arch === 'arm64' || arch === 'aarch64') ? 'xray-arm64' : 'xray-arm';
-var awgGoExec = (arch === 'arm64' || arch === 'aarch64') ? 'amneziawg-go-arm64' : 'amneziawg-go-arm';
-var awgToolExec = (arch === 'arm64' || arch === 'aarch64') ? 'awg-arm64' : 'awg-arm';
+var xrayExec = 'xray-arm';
+var awgGoExec = 'amneziawg-go-arm';
+var awgToolExec = 'awg-arm';
 
 var BIN_XRAY = BASE_PATH + '/bin/' + xrayExec;
 var BIN_AWG_GO = BASE_PATH + '/bin/' + awgGoExec;
@@ -47,6 +51,7 @@ var RUNTIME_CONFIG_PATH = RUNTIME_PATH + '/config.runtime.json';
 var AWG_CONFIG_PATH = RUNTIME_PATH + '/awg.conf';
 var LINK_FILE = SAVE_PATH + '/current_link.txt';
 var HISTORY_FILE = SAVE_PATH + '/history.json';
+var SUBS_FILE = SAVE_PATH + '/subscriptions.json';
 var HWID_FILE = SAVE_PATH + '/hwid.txt';
 var PARSE_ERROR_LOG = RUNTIME_PATH + '/parse_error.log';
 
@@ -93,6 +98,7 @@ var vpnScripts = createVpnScripts({
 var hasLink = false;
 var currentLink = '';
 var linkHistory = [];
+var savedSubs = [];
 var pendingAction = '';
 var isBusy = false;
 var deviceHwid = '';
@@ -102,8 +108,91 @@ function shellQuote(s) {
 }
 
 function sendJson(res, statusCode, obj) {
-    res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+    res.writeHead(statusCode, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(obj));
+}
+
+function saveSubsToDisk() {
+    try {
+        fs.writeFileSync(SUBS_FILE, JSON.stringify(savedSubs));
+    } catch (e) {}
+}
+
+function findSubIndexById(id) {
+    if (!id) return -1;
+    for (var i = 0; i < savedSubs.length; i++) {
+        if (savedSubs[i].id === id) return i;
+    }
+    return -1;
+}
+
+function findSubIndexByUrl(u) {
+    if (!u) return -1;
+    for (var i = 0; i < savedSubs.length; i++) {
+        if (savedSubs[i].url === u) return i;
+    }
+    return -1;
+}
+
+function deriveSubName(subUrl, list) {
+    var base = 'Подписка';
+    try {
+        var parsed = urlModule.parse(subUrl);
+        var host = (parsed.hostname || '').replace(/^www\./i, '');
+        if (host) {
+            base = host;
+            if (/^\d+\.\d+\.\d+\.\d+$/.test(host) && parsed.pathname && parsed.pathname !== '/') {
+                var segs = parsed.pathname.split('/');
+                var cleanSegs = [];
+                for (var s = 0; s < segs.length; s++) {
+                    if (segs[s]) cleanSegs.push(segs[s]);
+                }
+                if (cleanSegs.length > 0) {
+                    var tail = cleanSegs[cleanSegs.length - 1];
+                    if (tail.length <= 16) base = host + '/' + tail;
+                }
+            }
+        }
+    } catch (e) {}
+
+    if (base.length > 26) base = base.substring(0, 26);
+
+    var existing = list || savedSubs;
+    var candidate = base;
+    var num = 2;
+    var taken = true;
+    while (taken) {
+        taken = false;
+        for (var i = 0; i < existing.length; i++) {
+            if (existing[i].name === candidate) {
+                taken = true;
+                candidate = base + ' (' + num + ')';
+                num++;
+                break;
+            }
+        }
+    }
+    return candidate;
+}
+
+function extractLinkName(linkStr, fallbackIndex) {
+    if (!linkStr) return 'Сервер ' + (fallbackIndex || 1);
+    var trimmed = String(linkStr).trim();
+    if (trimmed.indexOf('{') === 0) {
+        return parsers.extractJsonName(trimmed);
+    }
+    if (trimmed.toLowerCase().indexOf('vmess://') === 0) {
+        return parsers.extractVmessName(trimmed);
+    }
+    if (/^(socks5h?|socks):\/\//i.test(trimmed)) {
+        return parsers.extractSocksName(trimmed);
+    }
+    var hashIdx = trimmed.lastIndexOf('#');
+    if (hashIdx !== -1) {
+        try { return decodeURIComponent(trimmed.substring(hashIdx + 1)); }
+        catch (e) { return trimmed.substring(hashIdx + 1); }
+    }
+    return 'Сервер ' + (fallbackIndex || 1);
 }
 
 // === ВЫПОЛНЕНИЕ ROOT-КОМАНД (напрямую при uid=0, через luna-send-pub на webOS 6..26) ===
@@ -165,7 +254,7 @@ function ensureStorageAndStart(onReady) {
         'mkdir -p ' + paths + ' && chown ' + uid + ':' + gid + ' ' + paths + ' && chmod 700 ' + paths
     ];
 
-    var saveFiles = ['current_link.txt', 'history.json', 'hwid.txt', 'autostart_enabled.txt', 'split_config.json'];
+    var saveFiles = ['current_link.txt', 'history.json', 'subscriptions.json', 'hwid.txt', 'autostart_enabled.txt', 'split_config.json'];
     for (var i = 0; i < saveFiles.length; i++) {
         var sf = shellQuote(SAVE_PATH + '/' + saveFiles[i]);
         cmds.push('if [ -f ' + sf + ' ] && [ ! -L ' + sf + ' ]; then chown ' + uid + ':' + gid + ' ' + sf + ' && chmod 600 ' + sf + '; fi');
@@ -225,16 +314,12 @@ function initAndListen() {
     // 2. Watchdog
     vpnScripts.writeWatchdog();
 
-    // 3. Загрузка сохранённой ссылки и истории
+    // 3. Загрузка сохранённой ссылки, истории и подписок
     if (fs.existsSync(LINK_FILE)) {
         try {
             currentLink = fs.readFileSync(LINK_FILE, 'utf8').trim();
             if (currentLink) {
                 hasLink = true;
-                var bootOutbound = parsers.UniversalParser(currentLink);
-                if (bootOutbound && bootOutbound.type !== 'amneziawg') {
-                    fs.writeFileSync(CONFIG_PATH, JSON.stringify(xrayConfig.generateXrayConfig(bootOutbound, false, splitRules.getEffectiveDomains()), null, 2));
-                }
             }
         } catch (e) {}
     }
@@ -252,6 +337,28 @@ function initAndListen() {
                 linkHistory = linkHistory.slice(0, MAX_HISTORY);
             }
         } catch (e) { linkHistory = []; }
+    }
+
+    if (fs.existsSync(SUBS_FILE)) {
+        try {
+            var parsedSubs = JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8'));
+            if (Array.isArray(parsedSubs)) {
+                savedSubs = [];
+                for (var si = 0; si < parsedSubs.length; si++) {
+                    var subItem = parsedSubs[si];
+                    if (subItem && subItem.id && subItem.url && Array.isArray(subItem.links)) {
+                        savedSubs.push({
+                            id: String(subItem.id),
+                            name: String(subItem.name || deriveSubName(subItem.url, savedSubs)),
+                            url: String(subItem.url),
+                            links: subItem.links.slice(0, 1000),
+                            updatedAt: Number(subItem.updatedAt) || 0
+                        });
+                    }
+                    if (savedSubs.length >= MAX_SUBSCRIPTIONS) break;
+                }
+            }
+        } catch (e) { savedSubs = []; }
     }
 
     // 4. Регистрация webOS-сервиса
@@ -421,20 +528,75 @@ function initAndListen() {
             return;
         }
 
+        if (req.method === 'GET' && req.url === '/subs') {
+            sendJson(res, 200, {
+                success: true,
+                max: MAX_SUBSCRIPTIONS,
+                subs: savedSubs
+            });
+            return;
+        }
+
+        if (req.method === 'POST' && req.url === '/subs/rename') {
+            var bodyRen = ''; req.on('data', function(c) { bodyRen += c; });
+            req.on('end', function() {
+                try {
+                    var data = JSON.parse(bodyRen || '{}');
+                    var idx = findSubIndexById(data.id);
+                    if (idx === -1) return sendJson(res, 400, { success: false, error: 'Подписка не найдена' });
+                    var nextName = String(data.name || '').trim();
+                    if (!nextName) return sendJson(res, 400, { success: false, error: 'Название не может быть пустым' });
+                    if (nextName.length > 32) nextName = nextName.substring(0, 32);
+                    savedSubs[idx].name = nextName;
+                    saveSubsToDisk();
+                    sendJson(res, 200, { success: true, sub: savedSubs[idx], subs: savedSubs });
+                } catch (e) {
+                    sendJson(res, 400, { success: false, error: e.message });
+                }
+            });
+            return;
+        }
+
+        if (req.method === 'POST' && req.url === '/subs/delete') {
+            var bodyDelSub = ''; req.on('data', function(c) { bodyDelSub += c; });
+            req.on('end', function() {
+                try {
+                    var data = JSON.parse(bodyDelSub || '{}');
+                    var idx = findSubIndexById(data.id);
+                    if (idx !== -1) {
+                        savedSubs.splice(idx, 1);
+                        saveSubsToDisk();
+                    }
+                    sendJson(res, 200, { success: true, subs: savedSubs });
+                } catch (e) {
+                    sendJson(res, 400, { success: false, error: e.message });
+                }
+            });
+            return;
+        }
+
         if (req.method === 'GET' && req.url === '/') {
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-            try { var html = fs.readFileSync(BASE_PATH + '/phone.html', 'utf8'); res.end(html); }
-            catch (e) { res.writeHead(404); res.end('Not found'); }
+            try {
+                var html = fs.readFileSync(BASE_PATH + '/phone.html', 'utf8');
+                res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end(html);
+            } catch (e) { res.writeHead(404); res.end('Not found'); }
             return;
         }
         if (req.method === 'GET' && req.url === '/css/phone.css') {
-            try { var css = fs.readFileSync(BASE_PATH + '/css/phone.css', 'utf8'); res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' }); res.end(css); }
-            catch (e) { res.writeHead(404); res.end(''); }
+            try {
+                var css = fs.readFileSync(BASE_PATH + '/css/phone.css', 'utf8');
+                res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end(css);
+            } catch (e) { res.writeHead(404); res.end(''); }
             return;
         }
         if (req.method === 'GET' && req.url === '/js/phone.js') {
-            try { var js = fs.readFileSync(BASE_PATH + '/js/phone.js', 'utf8'); res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' }); res.end(js); }
-            catch (e) { res.writeHead(404); res.end(''); }
+            try {
+                var js = fs.readFileSync(BASE_PATH + '/js/phone.js', 'utf8');
+                res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end(js);
+            } catch (e) { res.writeHead(404); res.end(''); }
             return;
         }
         if (req.method === 'GET' && req.url === '/help.png') {
@@ -469,6 +631,7 @@ function initAndListen() {
                 link: currentLink,
                 ip: tvIp,
                 history: linkHistory,
+                subsCount: savedSubs.length,
                 pendingAction: pendingAction,
                 autostart: isAutoEnabled,
                 splitRu: splitStat.enabled,
@@ -481,154 +644,241 @@ function initAndListen() {
         if (req.method === 'POST' && req.url === '/parse-sub') {
             var bodySub = ''; req.on('data', function(c) { bodySub += c; });
             req.on('end', function() {
+                var resolvedSubUrl = '';
+                var requestedSubId = '';
+
                 function sendParseError(resObj, errorText) {
                     try { fs.writeFileSync(PARSE_ERROR_LOG, 'TIME: ' + new Date().toISOString() + '\nERROR: ' + errorText + '\n'); } catch (e) {}
                     sendJson(resObj, 400, { success: false, error: errorText });
                 }
 
-                try {
-                    var data = JSON.parse(bodySub);
+                function extractLinksFromText(textResponse) {
+                    try {
+                        var text = String(textResponse || '').trim();
+                        var validLinks = [];
 
-                    function processText(textResponse) {
-                        try {
-                            var text = textResponse.trim();
-                            var validLinks = [];
+                        if (!text) {
+                            return { links: [], error: 'Пустой ответ' };
+                        }
 
-                            if (text.indexOf('<') === 0 || text.toLowerCase().indexOf('<!doctype') === 0) {
-                                var snippet = text.substring(0, 100).replace(/</g, '[').replace(/>/g, ']').replace(/\n/g, ' ');
-                                sendParseError(res, 'Блокировка HTML: ' + snippet + '...');
-                                return;
-                            }
+                        if (/^happ:\/\/crypt/i.test(text)) {
+                            return { links: [], error: 'Зашифрованная подписка Happ (happ://crypt...) не поддерживается напрямую' };
+                        }
 
-                            var isJsonProcessed = false;
+                        if (text.indexOf('<') === 0 || text.toLowerCase().indexOf('<!doctype') === 0) {
+                            var snippet = text.substring(0, 100).replace(/</g, '[').replace(/>/g, ']').replace(/\n/g, ' ');
+                            return { links: [], error: 'Блокировка HTML: ' + snippet + '...' };
+                        }
 
-                            if (text.indexOf('{') === 0 || text.indexOf('[') === 0) {
-                                try {
-                                    var parsedJson = JSON.parse(text);
-                                    if (parsedJson.links && Array.isArray(parsedJson.links)) {
-                                        for (var m = 0; m < parsedJson.links.length; m++) {
-                                            var lStr = parsedJson.links[m];
-                                            if (typeof lStr === 'string' && /(vless|trojan|ss|socks5):\/\//i.test(lStr)) {
-                                                var nL = 'Сервер ' + (validLinks.length + 1);
-                                                var hL = lStr.indexOf('#');
-                                                if (hL !== -1) { try { nL = decodeURIComponent(lStr.substring(hL + 1)); } catch (e) {} }
-                                                var existsL = false;
-                                                for (var jl = 0; jl < validLinks.length; jl++) { if (validLinks[jl].link === lStr) { existsL = true; break; } }
-                                                if (!existsL) validLinks.push({ name: nL, link: lStr });
-                                                if (validLinks.length >= 1000) break;
-                                            }
-                                        }
-                                        if (validLinks.length > 0) isJsonProcessed = true;
-                                    } else {
-                                        var jsonArray = parsers.expandJsonProfiles(parsedJson);
-                                        for (var k = 0; k < jsonArray.length; k++) {
-                                            var generatedUri = parsers.convertJsonToUri(jsonArray[k]);
-                                            if (generatedUri) {
-                                                var nameJson = 'JSON Сервер';
-                                                var hashIdxJson = generatedUri.indexOf('#');
-                                                if (hashIdxJson !== -1) { try { nameJson = decodeURIComponent(generatedUri.substring(hashIdxJson + 1)); } catch (e) {} }
-                                                var existsJ = false;
-                                                for (var jj = 0; jj < validLinks.length; jj++) { if (validLinks[jj].link === generatedUri) { existsJ = true; break; } }
-                                                if (!existsJ) validLinks.push({ name: nameJson, link: generatedUri });
-                                                if (validLinks.length >= 1000) break;
-                                            }
-                                        }
-                                        if (validLinks.length > 0) isJsonProcessed = true;
-                                    }
-                                } catch (jsonErr) {}
-                            }
+                        var isJsonProcessed = false;
 
-                            if (!isJsonProcessed && validLinks.length === 0) {
-                                var decoded = text;
-
-                                if (text.indexOf('://') === -1 && text.indexOf('{') === -1 && text.indexOf('[Interface]') === -1) {
-                                    var cleanBase64 = text.replace(/[\r\n\s]/g, '').replace(/-/g, '+').replace(/_/g, '/');
-                                    while (cleanBase64.length % 4 !== 0) cleanBase64 += '=';
-                                    var tempDecoded = parsers.decodeBase64(cleanBase64);
-                                    if (tempDecoded) decoded = tempDecoded;
-                                }
-
-                                var regex = /(vless|trojan|ss|socks5):\/\/[^\r\n"'<>]+/gi;
-                                var matches = decoded.match(regex);
-                                if (!matches) matches = text.match(regex);
-
-                                if (matches) {
-                                    for (var mi = 0; mi < matches.length; mi++) {
-                                        var line = matches[mi].trim();
-                                        var name = 'Сервер ' + (validLinks.length + 1);
-                                        var hashIdx = line.indexOf('#');
-                                        if (hashIdx !== -1) { try { name = decodeURIComponent(line.substring(hashIdx + 1)); } catch (e) {} }
-                                        var exists = false;
-                                        for (var mj = 0; mj < validLinks.length; mj++) { if (validLinks[mj].link === line) { exists = true; break; } }
-                                        if (!exists) validLinks.push({ name: name, link: line });
-                                        if (validLinks.length >= 1000) break;
-                                    }
-                                } else if (text.indexOf('[Interface]') !== -1 && text.indexOf('[Peer]') !== -1) {
-                                    var existsAWG = false;
-                                    for (var w = 0; w < validLinks.length; w++) { if (validLinks[w].link === text) { existsAWG = true; break; } }
-                                    if (!existsAWG) validLinks.push({ name: 'AmneziaWG Сервер', link: text });
-                                }
-                            }
-
-                            if (validLinks.length > 0) {
-                                var updatedCount = 0;
-
-                                for (var ui = 0; ui < linkHistory.length; ui++) {
-                                    var oldUrl = linkHistory[ui].link;
-                                    var oldName = '';
-                                    var lastHash = oldUrl.lastIndexOf('#');
-
-                                    if (lastHash !== -1) {
-                                        try { oldName = decodeURIComponent(oldUrl.substring(lastHash + 1)); }
-                                        catch (e) { oldName = oldUrl.substring(lastHash + 1); }
-                                    }
-
-                                    if (!oldName) continue;
-
-                                    for (var vi = 0; vi < validLinks.length; vi++) {
-                                        if (validLinks[vi].name === oldName) {
-                                            if (oldUrl !== validLinks[vi].link) {
-                                                linkHistory[ui].link = validLinks[vi].link;
-                                                updatedCount++;
-
-                                                if (currentLink === oldUrl) {
-                                                    currentLink = validLinks[vi].link;
-                                                    try { fs.writeFileSync(LINK_FILE, currentLink); } catch (e) {}
-                                                }
-                                            }
-                                            break;
+                        if (text.indexOf('{') === 0 || text.indexOf('[') === 0) {
+                            try {
+                                var parsedJson = JSON.parse(text);
+                                if (parsedJson.links && Array.isArray(parsedJson.links)) {
+                                    for (var m = 0; m < parsedJson.links.length; m++) {
+                                        var lStr = parsedJson.links[m];
+                                        if (typeof lStr === 'string' && /(vless|vmess|trojan|ss|socks5h?|socks):\/\//i.test(lStr)) {
+                                            var nL = extractLinkName(lStr, validLinks.length + 1);
+                                            var existsL = false;
+                                            for (var jl = 0; jl < validLinks.length; jl++) { if (validLinks[jl].link === lStr) { existsL = true; break; } }
+                                            if (!existsL) validLinks.push({ name: nL, link: lStr });
+                                            if (validLinks.length >= 1000) break;
                                         }
                                     }
+                                    if (validLinks.length > 0) isJsonProcessed = true;
+                                } else {
+                                    var jsonArray = parsers.expandJsonProfiles(parsedJson);
+                                    for (var k = 0; k < jsonArray.length; k++) {
+                                        var serializedProfile = parsers.serializeJsonProfile(jsonArray[k]);
+                                        if (serializedProfile) {
+                                            var nameJson = jsonArray[k].remarks || parsers.extractJsonName(serializedProfile);
+                                            var existsJ = false;
+                                            for (var jj = 0; jj < validLinks.length; jj++) { if (validLinks[jj].link === serializedProfile) { existsJ = true; break; } }
+                                            if (!existsJ) validLinks.push({ name: nameJson, link: serializedProfile });
+                                            if (validLinks.length >= 1000) break;
+                                        }
+                                    }
+                                    if (validLinks.length > 0) isJsonProcessed = true;
                                 }
+                            } catch (jsonErr) {}
+                        }
 
-                                if (updatedCount > 0) {
-                                    try { fs.writeFileSync(HISTORY_FILE, JSON.stringify(linkHistory)); } catch (e) {}
-                                }
+                        if (!isJsonProcessed && validLinks.length === 0) {
+                            var decoded = text;
 
-                                sendJson(res, 200, { success: true, links: validLinks });
-                            } else {
-                                var snippet2 = (typeof text === 'string') ? text.substring(0, 80) : '';
-                                sendParseError(res, 'Серверы не найдены. Сниппет: ' + snippet2);
+                            if (text.indexOf('://') === -1 && text.indexOf('{') === -1 && text.indexOf('[Interface]') === -1) {
+                                var tempDecoded = parsers.decodeBase64(text);
+                                if (tempDecoded) decoded = tempDecoded;
                             }
-                        } catch (e) {
-                            sendParseError(res, 'Ошибка обработки: ' + e.message);
+
+                            var regex = /(vless|vmess|trojan|ss|socks5h?|socks):\/\/[^\r\n"'<>]+/gi;
+                            var matches = decoded.match(regex);
+                            if (!matches) matches = text.match(regex);
+
+                            if (matches) {
+                                for (var mi = 0; mi < matches.length; mi++) {
+                                    var line = matches[mi].trim();
+                                    var name = extractLinkName(line, validLinks.length + 1);
+                                    var exists = false;
+                                    for (var mj = 0; mj < validLinks.length; mj++) { if (validLinks[mj].link === line) { exists = true; break; } }
+                                    if (!exists) validLinks.push({ name: name, link: line });
+                                    if (validLinks.length >= 1000) break;
+                                }
+                            } else if (text.indexOf('[Interface]') !== -1 && text.indexOf('[Peer]') !== -1) {
+                                var existsAWG = false;
+                                for (var w = 0; w < validLinks.length; w++) { if (validLinks[w].link === text) { existsAWG = true; break; } }
+                                if (!existsAWG) validLinks.push({ name: 'AmneziaWG Сервер', link: text });
+                            }
+                        }
+
+                        if (validLinks.length > 0) {
+                            return { links: validLinks, error: null };
+                        }
+
+                        var snippet2 = text.substring(0, 80);
+                        return { links: [], error: 'Серверы не найдены. Сниппет: ' + snippet2 };
+                    } catch (e) {
+                        return { links: [], error: 'Ошибка обработки: ' + e.message };
+                    }
+                }
+
+                function finishWithLinks(validLinks) {
+                    var activeSubId = '';
+                    var savedSub = null;
+                    var limitReached = false;
+                    var changed = true;
+
+                    if (resolvedSubUrl) {
+                        var subIdx = requestedSubId ? findSubIndexById(requestedSubId) : -1;
+                        if (subIdx === -1) subIdx = findSubIndexByUrl(resolvedSubUrl);
+
+                        if (subIdx !== -1) {
+                            var prevStr = JSON.stringify(savedSubs[subIdx].links || []);
+                            var nextStr = JSON.stringify(validLinks);
+                            changed = (prevStr !== nextStr);
+                            savedSubs[subIdx].links = validLinks;
+                            savedSubs[subIdx].updatedAt = Date.now();
+                            savedSub = savedSubs[subIdx];
+                            activeSubId = savedSub.id;
+                            saveSubsToDisk();
+                        } else if (savedSubs.length < MAX_SUBSCRIPTIONS) {
+                            var newSub = {
+                                id: 'sub_' + Date.now() + '_' + Math.floor(Math.random() * 10000),
+                                name: deriveSubName(resolvedSubUrl, savedSubs),
+                                url: resolvedSubUrl,
+                                links: validLinks,
+                                updatedAt: Date.now()
+                            };
+                            savedSubs.push(newSub);
+                            savedSub = newSub;
+                            activeSubId = newSub.id;
+                            changed = true;
+                            saveSubsToDisk();
+                        } else {
+                            limitReached = true;
                         }
                     }
 
-                    if (data.url) {
-                        var subUrl = data.url;
+                    var updatedCount = 0;
+
+                    for (var ui = 0; ui < linkHistory.length; ui++) {
+                        if (activeSubId && linkHistory[ui].subId && linkHistory[ui].subId !== activeSubId) {
+                            continue;
+                        }
+
+                        var oldUrl = linkHistory[ui].link;
+                        var oldName = '';
+
+                        if (oldUrl && oldUrl.trim().indexOf('{') === 0) {
+                            oldName = parsers.extractJsonName(oldUrl);
+                        } else if (oldUrl && oldUrl.toLowerCase().indexOf('vmess://') === 0) {
+                            oldName = parsers.extractVmessName(oldUrl);
+                        } else if (oldUrl && /^(socks5h?|socks):\/\//i.test(oldUrl.trim())) {
+                            oldName = parsers.extractSocksName(oldUrl);
+                        } else if (oldUrl) {
+                            var lastHash = oldUrl.lastIndexOf('#');
+                            if (lastHash !== -1) {
+                                try { oldName = decodeURIComponent(oldUrl.substring(lastHash + 1)); }
+                                catch (e) { oldName = oldUrl.substring(lastHash + 1); }
+                            }
+                        }
+
+                        if (!oldName) continue;
+
+                        for (var vi = 0; vi < validLinks.length; vi++) {
+                            if (validLinks[vi].name === oldName) {
+                                if (oldUrl !== validLinks[vi].link) {
+                                    linkHistory[ui].link = validLinks[vi].link;
+                                    updatedCount++;
+
+                                    if (currentLink === oldUrl) {
+                                        currentLink = validLinks[vi].link;
+                                        try { fs.writeFileSync(LINK_FILE, currentLink); } catch (e) {}
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+
+                    if (updatedCount > 0) {
+                        try { fs.writeFileSync(HISTORY_FILE, JSON.stringify(linkHistory)); } catch (e) {}
+                    }
+
+                    sendJson(res, 200, {
+                        success: true,
+                        links: validLinks,
+                        subId: activeSubId || null,
+                        sub: savedSub,
+                        subs: savedSubs,
+                        maxSubs: MAX_SUBSCRIPTIONS,
+                        limitReached: limitReached,
+                        changed: changed,
+                        updatedHistoryCount: updatedCount
+                    });
+                }
+
+                try {
+                    var data = JSON.parse(bodySub);
+
+                    var rawInputUrl = data.url ? String(data.url).trim() : '';
+                    var rawInputText = data.text ? String(data.text).trim() : '';
+                    requestedSubId = data.subId ? String(data.subId).trim() : '';
+
+                    if (!rawInputUrl && rawInputText) {
+                        var maybeUnwrapped = parsers.unwrapDeeplink(rawInputText);
+                        if (/^https?:\/\//i.test(maybeUnwrapped) || /^happ:\/\/crypt/i.test(maybeUnwrapped)) {
+                            rawInputUrl = maybeUnwrapped;
+                        }
+                    }
+
+                    if (rawInputUrl) {
+                        var subUrl = parsers.unwrapDeeplink(rawInputUrl);
+                        if (/^happ:\/\/crypt/i.test(subUrl)) {
+                            sendParseError(res, 'Зашифрованная подписка Happ (happ://crypt...) не поддерживается напрямую');
+                            return;
+                        }
                         if (!subUrl || (subUrl.indexOf('http://') !== 0 && subUrl.indexOf('https://') !== 0)) {
                             sendParseError(res, 'Неверный формат ссылки URL'); return;
                         }
 
-                        if (subUrl.indexOf('hwid=') === -1) {
-                            subUrl += (subUrl.indexOf('?') !== -1 ? '&' : '?') + 'hwid=' + encodeURIComponent(deviceHwid);
-                        }
+                        resolvedSubUrl = subUrl;
 
                         function fetchCurl(targetUrl, cb) {
                             execFile(
                                 MODERN_CURL,
-                                ['-s', '-L', '-k', '--connect-timeout', '5', '--max-time', '15', '-A', 'Happ/3.26.2', '-H', 'X-HWID: ' + deviceHwid, targetUrl],
+                                [
+                                    '-s', '-L', '-k',
+                                    '--connect-timeout', '5',
+                                    '--max-time', '15',
+                                    '-A', SUB_USER_AGENT,
+                                    '-H', 'X-HWID: ' + deviceHwid,
+                                    '-H', 'X-Device-OS: ' + SUB_DEVICE_OS,
+                                    '-H', 'X-Ver-OS: ' + SUB_VER_OS,
+                                    '-H', 'X-Device-Model: ' + SUB_DEVICE_MODEL,
+                                    targetUrl
+                                ],
                                 { timeout: 20000, maxBuffer: 5242880 },
                                 function(error, stdout, stderr) {
                                     if (error) return cb((stderr || error.message).trim());
@@ -652,12 +902,15 @@ function initAndListen() {
                             var client = parsedUrl.protocol === 'https:' ? https : http;
 
                             var reqHeaders = {
-                                'User-Agent': 'Happ/3.26.2',
+                                'User-Agent': SUB_USER_AGENT,
                                 'Accept': 'application/json, text/plain, */*',
                                 'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
                                 'Accept-Encoding': 'gzip, deflate',
                                 'X-HWID': deviceHwid,
-                                'Host': parsedUrl.hostname
+                                'X-Device-OS': SUB_DEVICE_OS,
+                                'X-Ver-OS': SUB_VER_OS,
+                                'X-Device-Model': SUB_DEVICE_MODEL,
+                                'Host': parsedUrl.host
                             };
 
                             if (cookies) reqHeaders['Cookie'] = cookies;
@@ -680,18 +933,11 @@ function initAndListen() {
                                 }
 
                                 if (subRes.statusCode >= 300 && subRes.statusCode < 400 && subRes.headers.location) {
-                                    var redirectUrl = subRes.headers.location;
+                                    var redirectUrl = parsers.unwrapDeeplink(subRes.headers.location);
 
-                                    if (redirectUrl.indexOf('happ://') === 0) {
-                                        try {
-                                            var parsedHapp = urlModule.parse(redirectUrl, true);
-                                            if (parsedHapp.query && parsedHapp.query.url) {
-                                                redirectUrl = parsedHapp.query.url;
-                                            } else {
-                                                var matchUrl = redirectUrl.match(/https?:\/\/[^\s]+/i);
-                                                if (matchUrl) redirectUrl = matchUrl[0];
-                                            }
-                                        } catch (e) {}
+                                    if (/^happ:\/\/crypt/i.test(redirectUrl)) {
+                                        subRes.resume();
+                                        return safeCb('Зашифрованная подписка Happ (happ://crypt...) не поддерживается напрямую');
                                     }
 
                                     if (redirectUrl.indexOf('http://') !== 0 && redirectUrl.indexOf('https://') !== 0) {
@@ -743,28 +989,66 @@ function initAndListen() {
                             subReq.end();
                         }
 
-                        fetchCurl(subUrl, function(errCurl, textCurl) {
-                            var isHtml = false;
-                            if (textCurl) {
-                                var cText = textCurl.trim().toLowerCase();
-                                if (cText.indexOf('<') === 0 || cText.indexOf('<!doctype') === 0) isHtml = true;
+                        function fetchSubOnce(targetUrl, doneCb) {
+                            fetchCurl(targetUrl, function(errCurl, textCurl) {
+                                var isHtml = false;
+                                if (textCurl) {
+                                    var cText = textCurl.trim().toLowerCase();
+                                    if (cText.indexOf('<') === 0 || cText.indexOf('<!doctype') === 0) isHtml = true;
+                                }
+
+                                if (errCurl || isHtml || !textCurl) {
+                                    fetchNative(targetUrl, 0, function(errNat, textNat) {
+                                        if (errNat) {
+                                            return doneCb('Обе попытки провалились!\nCURL: ' + (errCurl || 'Блок HTML') + '\nNATIVE: ' + errNat, null);
+                                        }
+                                        doneCb(null, textNat);
+                                    });
+                                    return;
+                                }
+
+                                doneCb(null, textCurl);
+                            });
+                        }
+
+                        // Сначала пробуем чистый URL (HWID идёт в заголовке X-HWID), при неудаче — запасной заход с ?hwid=
+                        fetchSubOnce(subUrl, function(err1, text1) {
+                            var firstErr = err1;
+                            if (!err1 && text1) {
+                                var res1 = extractLinksFromText(text1);
+                                if (res1.links.length > 0) {
+                                    return finishWithLinks(res1.links);
+                                }
+                                firstErr = res1.error;
                             }
 
-                            if (errCurl || isHtml || !textCurl) {
-                                fetchNative(subUrl, 0, function(errNat, textNat) {
-                                    if (errNat) {
-                                        sendParseError(res, 'Обе попытки провалились!\nCURL: ' + (errCurl || 'Блок HTML') + '\nNATIVE: ' + errNat);
-                                        return;
+                            if (firstErr && firstErr.indexOf('happ://crypt') !== -1) {
+                                return sendParseError(res, firstErr);
+                            }
+
+                            if (subUrl.indexOf('hwid=') === -1) {
+                                var hwidUrl = subUrl + (subUrl.indexOf('?') !== -1 ? '&' : '?') + 'hwid=' + encodeURIComponent(deviceHwid);
+                                fetchSubOnce(hwidUrl, function(err2, text2) {
+                                    if (!err2 && text2) {
+                                        var res2 = extractLinksFromText(text2);
+                                        if (res2.links.length > 0) {
+                                            return finishWithLinks(res2.links);
+                                        }
                                     }
-                                    processText(textNat);
+                                    sendParseError(res, firstErr || err2 || 'Серверы не найдены');
                                 });
                                 return;
                             }
 
-                            processText(textCurl);
+                            sendParseError(res, firstErr || 'Серверы не найдены');
                         });
-                    } else if (data.text) {
-                        processText(data.text);
+                    } else if (rawInputText) {
+                        var textResult = extractLinksFromText(rawInputText);
+                        if (textResult.links.length > 0) {
+                            finishWithLinks(textResult.links);
+                        } else {
+                            sendParseError(res, textResult.error || 'Серверы не найдены');
+                        }
                     } else {
                         sendParseError(res, 'Нет данных для парсинга');
                     }
@@ -781,12 +1065,13 @@ function initAndListen() {
                     if (!data.link) throw new Error('No link');
 
                     var inputStr = data.link.trim();
+                    var incomingSubId = (data.subId && typeof data.subId === 'string') ? data.subId.trim() : '';
 
                     if (inputStr.indexOf('{') === 0) {
                         try {
                             var parsedJson = JSON.parse(inputStr);
-                            var converted = parsers.convertJsonToUri(parsedJson);
-                            if (converted) { data.link = converted; }
+                            var serialized = parsers.serializeJsonProfile(parsedJson);
+                            if (serialized) { data.link = serialized; }
                             else { return sendJson(res, 400, { success: false, error: 'invalid_json_config' }); }
                         } catch (err) { return sendJson(res, 400, { success: false, error: 'invalid_json_format' }); }
                     } else {
@@ -800,10 +1085,13 @@ function initAndListen() {
                             for (var ri = linkHistory.length - 1; ri >= 0; ri--) { if (!linkHistory[ri].fav) { linkHistory.splice(ri, 1); removed = true; break; } }
                             if (!removed) { return sendJson(res, 400, { success: false, error: 'limit_fav' }); }
                         }
+                        var newEntry = { link: data.link, fav: false };
+                        if (incomingSubId) newEntry.subId = incomingSubId;
                         var insertIdx = 0; while (insertIdx < linkHistory.length && linkHistory[insertIdx].fav) insertIdx++;
-                        linkHistory.splice(insertIdx, 0, { link: data.link, fav: false });
+                        linkHistory.splice(insertIdx, 0, newEntry);
                     } else {
                         var item = linkHistory.splice(existingIdx, 1)[0];
+                        if (incomingSubId) item.subId = incomingSubId;
                         if (item.fav) linkHistory.unshift(item);
                         else { var insertIdx2 = 0; while (insertIdx2 < linkHistory.length && linkHistory[insertIdx2].fav) insertIdx2++; linkHistory.splice(insertIdx2, 0, item); }
                     }

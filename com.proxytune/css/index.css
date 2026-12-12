@@ -273,13 +273,20 @@ input:checked + .slider:before {
     align-items: center; 
     flex: 1;
     min-width: 0;
+    overflow: hidden;
 }
 
 .network-details .info-group {
-    margin-right: 35px;
+    margin-right: 28px;
+    flex-shrink: 0;
 }
+
 .network-details .info-group:last-child {
     margin-right: 0;
+    flex: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
 }
 
 .info-group {
@@ -308,6 +315,18 @@ input:checked + .slider:before {
 .info-value.off {
     color: var(--danger);
     font-weight: 400;
+}
+
+#linkStatus {
+    font-size: 16px;
+    line-height: 1.25;
+    white-space: normal;
+    word-break: break-word;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .status-wrapper {

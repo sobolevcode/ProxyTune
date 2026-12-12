@@ -15,7 +15,7 @@
     <div class="header">
         <div class="logo">
             Proxy<span>Tune</span>
-            <span class="version">v2.5.1</span>
+            <span class="version">v2.5.2</span>
             <span class="feature-badge">Поддержка Amnezia WG, подписок и JSON</span>
         </div>
 
@@ -56,7 +56,7 @@
             <div class="card about">
                 <h3>О приложении</h3>
                 <p>
-                     Поддерживает: <b>AmneziaWG (AWG), VLESS, Trojan, Shadowsocks, SOCKS5</b>, а также работу с подписками и <b>.json</b> конфигурациями.
+                     Поддерживает: <b>AmneziaWG (AWG), VLESS, VMess, Trojan, Shadowsocks, SOCKS5 (включая LAN)</b>, а также работу с подписками и <b>.json</b> конфигурациями.
                 </p>
     
                 <p style="margin-top: 12px; color: #3dd9b8; font-weight: 500; font-size: 15px;">
@@ -287,7 +287,7 @@
             </p>
 
             <div class="welcome-footnote">
-                Функция работает для протоколов Xray (VLESS, Trojan, Shadowsocks, SOCKS5) и не применяется к AmneziaWG.
+                Функция работает для протоколов Xray (VLESS, VMess, Trojan, Shadowsocks, SOCKS5) и не применяется к AmneziaWG.
             </div>
         </div>
 
@@ -335,9 +335,9 @@ var welcomeTimeLeft = 60;
 var welcomeTimer = null;
 
 window.isDiagOpen = false;
-window.isActionBlocked = false; 
-window.actionBlockTimer = null; 
-let isHandlingBack = false;
+window.isActionBlocked = false;
+window.actionBlockTimer = null;
+var isHandlingBack = false;
 
 history.pushState(null, null, window.location.href);
 
@@ -348,16 +348,16 @@ window.addEventListener('popstate', function(event) {
 }, true);
 
 function handleSystemBackButton() {
-    if (isHandlingBack) return; 
+    if (isHandlingBack) return;
     isHandlingBack = true;
-    setTimeout(() => { isHandlingBack = false; }, 500); 
+    setTimeout(function() { isHandlingBack = false; }, 500);
 
     if (window.isDiagOpen) {
         closeDiagnosticsModal();
     } else if (document.getElementById('tvWelcomeModal').style.display === 'flex') {
         closeTvWelcomeModal();
     } else {
-        window.close(); 
+        window.close();
     }
 }
 
@@ -435,11 +435,11 @@ document.addEventListener('keydown', function(event) {
     var keyCode = event.keyCode;
     var key = event.key || event.code;
     var activeElement = document.activeElement;
-    
-    if (keyCode === 461 || keyCode === 27 || keyCode === 8 || key === "Escape" || key === "Backspace") {
-        event.preventDefault(); 
+
+    if (keyCode === 461 || keyCode === 27 || keyCode === 8 || key === 'Escape' || key === 'Backspace') {
+        event.preventDefault();
         event.stopPropagation();
-        event.stopImmediatePropagation(); 
+        event.stopImmediatePropagation();
         handleSystemBackButton();
         return;
     }
@@ -492,7 +492,7 @@ document.addEventListener('keydown', function(event) {
             event.preventDefault();
             event.stopImmediatePropagation();
         }
-        return; 
+        return;
     }
 
     if (!activeElement) return;
@@ -502,18 +502,18 @@ document.addEventListener('keydown', function(event) {
             if (window.isActionBlocked) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                return; 
+                return;
             } else {
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                activeElement.click(); 
+                activeElement.click();
                 return;
             }
         }
-        
+
         if (activeElement.id === 'btnDiagTop') {
             event.preventDefault();
-            event.stopImmediatePropagation(); 
+            event.stopImmediatePropagation();
             openDiagnosticsModal();
             return;
         }
@@ -541,8 +541,8 @@ document.addEventListener('keydown', function(event) {
                 return;
             }
         }
-        
-        if (activeElement.id === 'btnToggle') { 
+
+        if (activeElement.id === 'btnToggle') {
             event.preventDefault();
             event.stopImmediatePropagation();
             var enabledHeader = getEnabledHeaderItems();
@@ -552,18 +552,18 @@ document.addEventListener('keydown', function(event) {
             return;
         }
     }
-    
+
     // Навигация вниз
     if (keyCode === 40 || key === 'ArrowDown') {
-        if (headerOrder.indexOf(activeElement.id) !== -1) { 
+        if (headerOrder.indexOf(activeElement.id) !== -1) {
             event.preventDefault();
             event.stopImmediatePropagation();
-            var vpnBtn = document.getElementById('btnToggle');
-            if (vpnBtn) vpnBtn.focus();
+            var vpnBtnDown = document.getElementById('btnToggle');
+            if (vpnBtnDown) vpnBtnDown.focus();
             return;
         }
 
-        if (activeElement.id === 'btnToggle') { 
+        if (activeElement.id === 'btnToggle') {
             event.preventDefault();
             event.stopImmediatePropagation();
             var firstServer = document.getElementById('firstServerItem');
@@ -571,7 +571,7 @@ document.addEventListener('keydown', function(event) {
             return;
         }
     }
-    
+
     // Навигация влево-вправо в хедере
     if (keyCode === 37 || key === 'ArrowLeft') {
         if (headerOrder.indexOf(activeElement.id) !== -1) {
@@ -583,7 +583,7 @@ document.addEventListener('keydown', function(event) {
             return;
         }
     }
-    
+
     if (keyCode === 39 || key === 'ArrowRight') {
         if (headerOrder.indexOf(activeElement.id) !== -1) {
             event.preventDefault();
@@ -594,8 +594,8 @@ document.addEventListener('keydown', function(event) {
             return;
         }
     }
-    
-}, true); 
+
+}, true);
 
 function closeTvWelcomeModal() {
     if (welcomeTimer) clearInterval(welcomeTimer);
@@ -606,7 +606,7 @@ function closeTvWelcomeModal() {
     if (btnToggle) btnToggle.focus();
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', function() {
     if (!localStorage.getItem(WELCOME_STORAGE_KEY)) {
         var modal = document.getElementById('tvWelcomeModal');
         modal.style.display = 'flex';
@@ -624,40 +624,20 @@ document.addEventListener('DOMContentLoaded', () => {
     fetchRemoteConfig();
 });
 
-async function fetchRemoteConfig() {
-    const primaryUrl = 'https://raw.githubusercontent.com/sobolevcode/proxytune-promo/refs/heads/main/promo.json';
-    const mirrorUrl = 'https://gitverse.ru/api/repos/SobolevCode/proxytune-promo/raw/branch/master/promo.json';
-    let config = null;
-
-    try {
-        let res = await fetch(primaryUrl + '?t=' + new Date().getTime());
-        if (!res.ok) throw new Error('GitHub недоступен');
-        config = await res.json();
-    } catch (err) {
-        console.log('GitHub не отвечает, переключаемся на Gitverse зеркало...');
-        try {
-            let resMirror = await fetch(mirrorUrl + '?t=' + new Date().getTime());
-            if (!resMirror.ok) throw new Error('Gitverse недоступен');
-            config = await resMirror.json();
-        } catch (mirrorErr) {
-            console.log('Оба сервера недоступны. Оставляем блоки скрытыми.');
-            return; 
-        }
-    }
-
+function applyRemoteConfig(config) {
     if (!config) return;
 
-    const unifiedPromo = document.getElementById('dynamicPromoUnified');
-    const sec1 = document.getElementById('promoSection1');
-    const sec2 = document.getElementById('promoSection2');
-    let showAny = false;
+    var unifiedPromo = document.getElementById('dynamicPromoUnified');
+    var sec1 = document.getElementById('promoSection1');
+    var sec2 = document.getElementById('promoSection2');
+    var showAny = false;
 
     if (sec1 && config.show_promo) {
         showAny = true;
         sec1.style.display = 'block';
         if (config.promo_label) document.getElementById('promoLabel').innerText = config.promo_label;
-        if (config.promo_text) document.getElementById('promoText').innerHTML = config.promo_text; 
-        const promoImg = document.getElementById('promoImage');
+        if (config.promo_text) document.getElementById('promoText').innerHTML = config.promo_text;
+        var promoImg = document.getElementById('promoImage');
         if (config.promo_image) {
             promoImg.src = config.promo_image;
             promoImg.style.display = 'block';
@@ -672,8 +652,8 @@ async function fetchRemoteConfig() {
         showAny = true;
         sec2.style.display = 'block';
         if (config.promo2_label) document.getElementById('promoLabel2').innerText = config.promo2_label;
-        if (config.promo2_text) document.getElementById('promoText2').innerHTML = config.promo2_text; 
-        const promoImg2 = document.getElementById('promoImage2');
+        if (config.promo2_text) document.getElementById('promoText2').innerHTML = config.promo2_text;
+        var promoImg2 = document.getElementById('promoImage2');
         if (config.promo2_image) {
             promoImg2.src = config.promo2_image;
             promoImg2.style.display = 'block';
@@ -689,6 +669,31 @@ async function fetchRemoteConfig() {
     }
 }
 
+function fetchRemoteConfig() {
+    var primaryUrl = 'https://raw.githubusercontent.com/sobolevcode/proxytune-promo/refs/heads/main/promo.json';
+    var mirrorUrl = 'https://gitverse.ru/api/repos/SobolevCode/proxytune-promo/raw/branch/master/promo.json';
+
+    fetch(primaryUrl + '?t=' + new Date().getTime())
+        .then(function(res) {
+            if (!res.ok) throw new Error('GitHub недоступен');
+            return res.json();
+        })
+        .catch(function() {
+            console.log('GitHub не отвечает, переключаемся на Gitverse зеркало...');
+            return fetch(mirrorUrl + '?t=' + new Date().getTime())
+                .then(function(resMirror) {
+                    if (!resMirror.ok) throw new Error('Gitverse недоступен');
+                    return resMirror.json();
+                });
+        })
+        .then(function(config) {
+            applyRemoteConfig(config);
+        })
+        .catch(function() {
+            console.log('Оба сервера недоступны. Оставляем блоки скрытыми.');
+        });
+}
+
 function openDiagnosticsModal(e) {
     if (e) {
         e.preventDefault();
@@ -696,37 +701,37 @@ function openDiagnosticsModal(e) {
     }
 
     window.isDiagOpen = true;
-    
+
     if (window.actionBlockTimer) clearTimeout(window.actionBlockTimer);
-    window.isActionBlocked = false; 
+    window.isActionBlocked = false;
 
     var modal = document.getElementById('diagModal');
     var logBox = document.getElementById('diagLogTextModal');
     var container = document.getElementById('diagBoxContainer');
 
-    modal.style.display = 'flex'; 
+    modal.style.display = 'flex';
     logBox.value = 'Загрузка... Собираю логи из системы.\nПожалуйста, подождите 5-10 секунд...';
 
     fetch('http://127.0.0.1:8888/run-diagnostics')
-        .then(res => res.json())
-        .then(data => {
+        .then(function(res) { return res.json(); })
+        .then(function(data) {
             if (data.success) {
                 logBox.value = data.log;
             } else {
                 logBox.value = 'Ошибка сервера при сборе логов.';
             }
         })
-        .catch(err => {
+        .catch(function(err) {
             logBox.value = 'Ошибка сети при обращении к серверу: ' + err;
         });
-        
-    setTimeout(() => {
+
+    setTimeout(function() {
         if (container) container.focus();
     }, 50);
 
     window.removeEventListener('keydown', terminalScrollListener);
     window.addEventListener('keydown', terminalScrollListener);
-    
+
     modal.onclick = function() {
         if (container && document.activeElement !== container) {
             container.focus();
@@ -736,22 +741,22 @@ function openDiagnosticsModal(e) {
 
 function closeDiagnosticsModal() {
     window.isDiagOpen = false;
-    window.isActionBlocked = true; 
-    
+    window.isActionBlocked = true;
+
     var modal = document.getElementById('diagModal');
     var vpnBtn = document.getElementById('btnToggle');
-    
-    if(modal) modal.style.display = 'none';
+
+    if (modal) modal.style.display = 'none';
     window.removeEventListener('keydown', terminalScrollListener);
-    
-    if (document.activeElement) document.activeElement.blur(); 
-    
-    setTimeout(() => {
+
+    if (document.activeElement) document.activeElement.blur();
+
+    setTimeout(function() {
         if (vpnBtn) vpnBtn.focus();
     }, 50);
 
     if (window.actionBlockTimer) clearTimeout(window.actionBlockTimer);
-    window.actionBlockTimer = setTimeout(() => {
+    window.actionBlockTimer = setTimeout(function() {
         window.isActionBlocked = false;
     }, 800);
 }
@@ -761,13 +766,13 @@ function terminalScrollListener(event) {
     var logBox = document.getElementById('diagLogTextModal');
 
     if (event.keyCode === 38 || event.key === 'ArrowUp') {
-        event.preventDefault(); 
+        event.preventDefault();
         event.stopPropagation();
-        if(logBox) logBox.scrollTop -= 50; 
+        if (logBox) logBox.scrollTop -= 50;
     } else if (event.keyCode === 40 || event.key === 'ArrowDown') {
-        event.preventDefault(); 
+        event.preventDefault();
         event.stopPropagation();
-        if(logBox) logBox.scrollTop += 50; 
+        if (logBox) logBox.scrollTop += 50;
     }
 }
 </script>

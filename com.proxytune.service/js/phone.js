@@ -42,6 +42,14 @@ let splitState = {
 };
 let isSplitBusy = false;
 
+let savedSubs = [];
+let maxSubs = 6;
+let activeSubId = localStorage.getItem('proxytune_active_sub_id') || '';
+let tempSubLinks = [];
+let tempSubUrl = '';
+let lastSubsCount = -1;
+let isSubsBusy = false;
+
 vlessInput.addEventListener('input', function() {
     if (this.value.length > 0) {
         clearInputBtn.style.display = 'flex';
@@ -85,7 +93,7 @@ function showToast(message) {
     if (existingToast) existingToast.remove();
     const toast = document.createElement('div');
     toast.id = 'proxyToast';
-    toast.innerHTML = message;
+    toast.textContent = String(message == null ? '' : message);
 
     toast.style.cssText = `position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background-color: var(--accent-color, #3dd9b8); color: #121926; padding: 16px 24px; border-radius: 12px; font-weight: 700; font-size: 15px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); z-index: 10000; opacity: 0; transition: opacity 0.3s ease, transform 0.3s ease; pointer-events: none; max-width: 85vw; white-space: normal; word-wrap: break-word; text-align: center; line-height: 1.4;`;
 
@@ -117,45 +125,239 @@ function fallbackCopy(text, callback) {
     callback();
 }
 
-async function postData(endpoint, data = {}) {
-    try {
-        const res = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data)
-        });
-        const result = await res.json();
-        if (!result.success && result.error === 'limit_fav') {
+async function requestPost(endpoint, data = {}) {
+    const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    });
+    const result = await res.json();
+    if (!result.success) {
+        if (result.error === 'limit_fav') {
             alert('Нет свободных слотов! Открепите серверы из избранного или очистите историю.');
-            return;
-        }
-        if (!result.success && result.error) {
+        } else if (result.error === 'invalid_json_config' || result.error === 'invalid_json_format') {
+            showToast('Некорректный JSON-конфиг');
+        } else if (result.error) {
             showToast('Ошибка: ' + result.error);
-            fetchStatus(true);
-            return;
+        } else {
+            showToast('Ошибка выполнения запроса');
         }
-        if (result.success && endpoint === '/start-vpn') {
+        return { ok: false, result };
+    }
+    return { ok: true, result };
+}
+
+async function postData(endpoint, data = {}, pendingStatusText = '') {
+    if (isProcessing) return false;
+    isProcessing = true;
+    if (pendingStatusText) statusText.innerText = pendingStatusText;
+
+    let ok = false;
+    try {
+        const resp = await requestPost(endpoint, data);
+        ok = resp.ok;
+        if (ok && endpoint === '/start-vpn') {
             if (splitState.enabled && currentLink && currentLink.includes('[Interface]')) {
                 showToast('AmneziaWG запущен (обход РФ-сервисов работает только для Xray)');
             }
         }
-        fetchStatus(true);
     } catch (e) {
         alert('Ошибка связи с телевизором!');
+    } finally {
+        isProcessing = false;
+        fetchStatus(true);
     }
+    return ok;
+}
+
+async function sendLinkAction(link, msgWhenStopped, msgWhenRunning, subId = '') {
+    if (isProcessing) return false;
+    isProcessing = true;
+
+    let sentOk = false;
+    try {
+        const payload = subId ? { link: link, subId: subId } : { link: link };
+        const sendResp = await requestPost('/send-link', payload);
+        if (!sendResp.ok) return false;
+        sentOk = true;
+
+        if (isRunning) {
+            statusText.innerText = 'Остановка...';
+            const stopResp = await requestPost('/stop-vpn');
+            if (stopResp.ok) {
+                showToast(msgWhenRunning);
+            }
+        } else {
+            showToast(msgWhenStopped);
+        }
+    } catch (e) {
+        alert('Ошибка связи с телевизором!');
+    } finally {
+        isProcessing = false;
+        fetchStatus(true);
+    }
+    return sentOk;
+}
+
+async function selectLinkFromHistory(linkText) {
+    if (isProcessing) return;
+
+    if (isRunning) {
+        if (linkText === currentLink) {
+            await postData('/stop-vpn', {}, 'Остановка...');
+            return;
+        }
+        isProcessing = true;
+        try {
+            const setResp = await requestPost('/set-link', { link: linkText });
+            if (!setResp.ok) return;
+            statusText.innerText = 'Остановка...';
+            await requestPost('/stop-vpn');
+        } catch (e) {
+            alert('Ошибка связи с телевизором!');
+        } finally {
+            isProcessing = false;
+            fetchStatus(true);
+        }
+    } else {
+        if (linkText === currentLink) {
+            await postData('/start-vpn', {}, 'Запуск...');
+            return;
+        }
+        isProcessing = true;
+        try {
+            const setResp = await requestPost('/set-link', { link: linkText });
+            if (setResp.ok) {
+                showToast('Сервер выбран! Нажми еще раз для запуска.');
+            }
+        } catch (e) {
+            alert('Ошибка связи с телевизором!');
+        } finally {
+            isProcessing = false;
+            fetchStatus(true);
+        }
+    }
+}
+
+function unwrapSubInput(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s) || /^happ:\/\/crypt/i.test(s)) return s;
+    if (!/^(happ|v2raytun|hiddify|streisand|v2rayng|clash|shadowrocket|sub):\/\//i.test(s)) {
+        return s;
+    }
+
+    try {
+        const u = new URL(s);
+        const qUrl = u.searchParams.get('url');
+        if (qUrl && /^https?:\/\//i.test(qUrl)) return qUrl;
+    } catch (e) {}
+
+    const encMatch = s.match(/https?%3A%2F%2F[^\s"'<>]+/i);
+    if (encMatch) {
+        try {
+            const dec = decodeURIComponent(encMatch[0]);
+            if (/^https?:\/\//i.test(dec)) return dec;
+        } catch (e) {}
+    }
+
+    const directMatch = s.match(/https?:\/\/[^\s"'<>]+/i);
+    if (directMatch) return directMatch[0];
+
+    return s;
+}
+
+function decodeJsonName(jsonStr) {
+    try {
+        const obj = JSON.parse(jsonStr);
+        if (obj && typeof obj === 'object') {
+            const r = obj.remarks || obj.remark || (obj.meta && obj.meta.serverDescription);
+            if (r && String(r).trim()) {
+                const name = String(r).trim();
+                return name.length > 35 ? (name.substring(0, 35) + '...') : name;
+            }
+        }
+    } catch (e) {}
+    return '[JSON] Конфиг';
+}
+
+function decodeSocksName(socksUrl) {
+    try {
+        const hashIndex = socksUrl.lastIndexOf('#');
+        if (hashIndex !== -1) {
+            let name = socksUrl.substring(hashIndex + 1);
+            try { name = decodeURIComponent(name); } catch (e) {}
+            name = name.trim();
+            if (name) return name.length > 35 ? (name.substring(0, 35) + '...') : name;
+        }
+        const schemeMatch = socksUrl.match(/^(socks5h?|socks):\/\//i);
+        if (!schemeMatch) return null;
+        let body = socksUrl.substring(schemeMatch[0].length).trim();
+        const qIdx = body.indexOf('?');
+        if (qIdx !== -1) body = body.substring(0, qIdx);
+        if (body.indexOf(':') === -1 && body.indexOf('@') === -1 && body.indexOf('.') === -1) {
+            let clean = body.replace(/[\r\n\s]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+            while (clean.length % 4 !== 0) clean += '=';
+            const dec = window.atob(clean).trim();
+            if (/^([^:@\s]+:[^@\s]*@)?[a-zA-Z0-9._-]+:\d+$/.test(dec)) body = dec;
+        }
+        const atIdx = body.lastIndexOf('@');
+        let hostPort = atIdx !== -1 ? body.substring(atIdx + 1) : body;
+        const slashIdx = hostPort.indexOf('/');
+        if (slashIdx !== -1) hostPort = hostPort.substring(0, slashIdx);
+        if (hostPort) return 'SOCKS5 ' + hostPort;
+    } catch (e) {}
+    return null;
+}
+
+function decodeVmessName(vmessUrl) {
+    try {
+        let body = vmessUrl.substring(8).trim();
+        const hashIdx = body.indexOf('#');
+        if (hashIdx !== -1) body = body.substring(0, hashIdx);
+        let clean = body.replace(/[\r\n\s]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+        while (clean.length % 4 !== 0) clean += '=';
+        const binStr = window.atob(clean);
+        let decodedStr = binStr;
+        try {
+            let hex = '';
+            for (let i = 0; i < binStr.length; i++) {
+                const code = binStr.charCodeAt(i).toString(16);
+                hex += '%' + (code.length < 2 ? '0' + code : code);
+            }
+            decodedStr = decodeURIComponent(hex);
+        } catch (e1) {}
+        const obj = JSON.parse(decodedStr);
+        if (obj) {
+            if (obj.ps && String(obj.ps).trim()) {
+                const ps = String(obj.ps).trim();
+                return ps.length > 35 ? (ps.substring(0, 35) + '...') : ps;
+            }
+            if (obj.add) return 'vmess://' + obj.add + (obj.port ? (':' + obj.port) : '');
+        }
+    } catch (e) {}
+    return null;
 }
 
 function formatLinkName(url) {
     try {
         if (!url) return 'Пусто';
         url = url.trim();
-        if (url.indexOf('{') === 0) return '[JSON] Конфиг';
+        if (url.indexOf('{') === 0) return decodeJsonName(url);
         if (url.indexOf('[Interface]') !== -1) {
             const matchEndpoint = url.match(/Endpoint\s*=\s*([a-zA-Z0-9\.\-\:]+)/i);
             const endpointStr = matchEndpoint ? matchEndpoint[1] : 'Неизвестный сервер';
             const matchKey = url.match(/PublicKey\s*=\s*([A-Za-z0-9\+\/]{4})/i);
             const shortKey = matchKey ? matchKey[1] : '???';
             return 'AWG [' + shortKey + '] ' + endpointStr;
+        }
+        if (url.toLowerCase().indexOf('vmess://') === 0) {
+            const vmName = decodeVmessName(url);
+            if (vmName) return vmName;
+        }
+        if (/^(socks5h?|socks):\/\//i.test(url)) {
+            const socksName = decodeSocksName(url);
+            if (socksName) return socksName;
         }
         const hashIndex = url.lastIndexOf('#');
         if (hashIndex !== -1) {
@@ -641,6 +843,395 @@ document.getElementById('phoneSplitToggle').addEventListener('change', async (e)
     }
 });
 
+// ==================== МЕНЕДЖЕР ПОДПИСОК ====================
+function getActiveSub() {
+    if (activeSubId === '__temp__' && tempSubLinks.length > 0) {
+        return {
+            id: '__temp__',
+            isTemp: true,
+            name: 'Временный список',
+            url: tempSubUrl,
+            links: tempSubLinks,
+            updatedAt: 0
+        };
+    }
+
+    for (let i = 0; i < savedSubs.length; i++) {
+        if (savedSubs[i].id === activeSubId) return savedSubs[i];
+    }
+
+    if (savedSubs.length > 0) {
+        activeSubId = savedSubs[0].id;
+        return savedSubs[0];
+    }
+
+    if (tempSubLinks.length > 0) {
+        activeSubId = '__temp__';
+        return {
+            id: '__temp__',
+            isTemp: true,
+            name: 'Временный список',
+            url: tempSubUrl,
+            links: tempSubLinks,
+            updatedAt: 0
+        };
+    }
+
+    return null;
+}
+
+function updateReopenSubBtn() {
+    const reopenBtn = document.getElementById('reopenSubBtn');
+    const reopenText = document.getElementById('reopenSubBtnText');
+    if (!reopenBtn) return;
+
+    if (savedSubs.length > 0) {
+        reopenBtn.style.display = 'flex';
+        if (reopenText) reopenText.textContent = `Подписки (${savedSubs.length}/${maxSubs})`;
+    } else if (tempSubLinks.length > 0) {
+        reopenBtn.style.display = 'flex';
+        if (reopenText) reopenText.textContent = 'Выбрать сервер из списка';
+    } else {
+        reopenBtn.style.display = 'none';
+    }
+}
+
+function formatSubDate(ts) {
+    if (!ts) return '';
+    try {
+        const d = new Date(ts);
+        const pad = (n) => (n < 10 ? '0' + n : '' + n);
+        return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    } catch (e) {
+        return '';
+    }
+}
+
+function renderSubModal(autoOpen = false) {
+    updateReopenSubBtn();
+    const active = getActiveSub();
+    if (!active) {
+        closeModal();
+        return;
+    }
+
+    if (!active.isTemp) {
+        localStorage.setItem('proxytune_active_sub_id', active.id);
+    }
+
+    const titleEl = document.getElementById('subModalTitle');
+    const countEl = document.getElementById('subServerCount');
+    const refreshBtn = document.getElementById('refreshSubBtn');
+    const tabsWrap = document.getElementById('subTabsWrap');
+    const metaBar = document.getElementById('subMetaBar');
+    const metaName = document.getElementById('subMetaName');
+    const metaSub = document.getElementById('subMetaSub');
+    const list = document.getElementById('serverList');
+
+    if (titleEl) titleEl.textContent = active.isTemp ? 'Выберите сервер' : 'Подписки';
+    if (countEl) countEl.textContent = active.links.length;
+    if (refreshBtn) refreshBtn.style.display = active.url ? 'flex' : 'none';
+
+    // Вкладки-чипсы
+    if (tabsWrap) {
+        tabsWrap.innerHTML = '';
+        if (savedSubs.length > 0) {
+            tabsWrap.style.display = 'flex';
+            savedSubs.forEach(sub => {
+                const tab = document.createElement('button');
+                tab.type = 'button';
+                tab.className = (sub.id === active.id) ? 'sub-tab active' : 'sub-tab';
+
+                const labelSpan = document.createElement('span');
+                labelSpan.textContent = sub.name;
+
+                const cntSpan = document.createElement('span');
+                cntSpan.className = 'sub-tab-count';
+                cntSpan.textContent = (sub.links || []).length;
+
+                tab.appendChild(labelSpan);
+                tab.appendChild(cntSpan);
+                tab.onclick = () => {
+                    activeSubId = sub.id;
+                    renderSubModal(false);
+                };
+                tabsWrap.appendChild(tab);
+            });
+
+            if (tempSubLinks.length > 0) {
+                const tempTab = document.createElement('button');
+                tempTab.type = 'button';
+                tempTab.className = active.isTemp ? 'sub-tab active' : 'sub-tab';
+
+                const labelSpan = document.createElement('span');
+                labelSpan.textContent = 'Временный';
+
+                const cntSpan = document.createElement('span');
+                cntSpan.className = 'sub-tab-count';
+                cntSpan.textContent = tempSubLinks.length;
+
+                tempTab.appendChild(labelSpan);
+                tempTab.appendChild(cntSpan);
+                tempTab.onclick = () => {
+                    activeSubId = '__temp__';
+                    renderSubModal(false);
+                };
+                tabsWrap.appendChild(tempTab);
+            }
+        } else {
+            tabsWrap.style.display = 'none';
+        }
+    }
+
+    // Панель управления активной подпиской
+    if (metaBar) {
+        if (!active.isTemp) {
+            metaBar.style.display = 'flex';
+            if (metaName) metaName.textContent = active.name;
+            if (metaSub) {
+                const dt = formatSubDate(active.updatedAt);
+                metaSub.textContent = `Слоты: ${savedSubs.length}/${maxSubs}` + (dt ? ` • обн. ${dt}` : '');
+            }
+        } else {
+            metaBar.style.display = 'none';
+        }
+    }
+
+    // Список серверов
+    list.innerHTML = '';
+    const subIdForSave = active.isTemp ? '' : active.id;
+
+    active.links.forEach(item => {
+        const li = document.createElement('li');
+        li.className = 'server-item-modal';
+        li.style.display = 'flex';
+        li.style.justifyContent = 'space-between';
+        li.style.alignItems = 'center';
+
+        const nameBlock = document.createElement('div');
+        nameBlock.className = 'server-name-modal';
+        nameBlock.innerText = item.name;
+        nameBlock.style.flex = '1';
+        nameBlock.style.overflow = 'hidden';
+        nameBlock.style.textOverflow = 'ellipsis';
+        nameBlock.style.whiteSpace = 'nowrap';
+
+        nameBlock.onclick = () => sendLinkAction(
+            item.link,
+            'Сервер выбран! Нажми еще раз для запуска.',
+            'Сервер выбран. VPN остановлен.',
+            subIdForSave
+        );
+
+        const pingWrapper = document.createElement('div');
+        pingWrapper.style.display = 'flex';
+        pingWrapper.style.alignItems = 'center';
+        pingWrapper.style.gap = '8px';
+        pingWrapper.style.marginLeft = '10px';
+
+        const pingResult = document.createElement('span');
+        pingResult.style.fontSize = '12px';
+        pingResult.style.fontWeight = '600';
+        pingResult.style.display = 'none';
+
+        const pingBtn = document.createElement('div');
+        pingBtn.innerHTML = pingSvg;
+        pingBtn.style.cursor = 'pointer';
+        pingBtn.style.color = 'var(--text-muted, #7d8896)';
+        pingBtn.style.display = 'flex';
+        pingBtn.style.alignItems = 'center';
+        pingBtn.onclick = (e) => { e.stopPropagation(); checkPing(item.link, pingResult, pingBtn); };
+
+        pingWrapper.appendChild(pingResult);
+        pingWrapper.appendChild(pingBtn);
+        li.appendChild(nameBlock);
+        li.appendChild(pingWrapper);
+        list.appendChild(li);
+    });
+
+    if (autoOpen) {
+        document.getElementById('subModal').style.display = 'flex';
+    }
+}
+
+async function loadSubs(autoOpen = false) {
+    try {
+        const res = await fetch('/subs', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.success) return;
+
+        savedSubs = Array.isArray(data.subs) ? data.subs : [];
+        if (typeof data.max === 'number' && data.max > 0) maxSubs = data.max;
+        lastSubsCount = savedSubs.length;
+
+        if (savedSubs.length > 0) {
+            localStorage.removeItem('proxytune_sub_links');
+            localStorage.removeItem('proxytune_last_sub_url');
+        } else if (tempSubLinks.length === 0) {
+            try {
+                const legacyLinks = JSON.parse(localStorage.getItem('proxytune_sub_links') || '[]');
+                if (Array.isArray(legacyLinks) && legacyLinks.length > 0) {
+                    tempSubLinks = legacyLinks;
+                    tempSubUrl = localStorage.getItem('proxytune_last_sub_url') || '';
+                }
+            } catch (e) {}
+        }
+
+        updateReopenSubBtn();
+        if (autoOpen || document.getElementById('subModal').style.display === 'flex') {
+            renderSubModal(autoOpen);
+        }
+    } catch (e) {}
+}
+
+function closeModal() { document.getElementById('subModal').style.display = 'none'; }
+document.getElementById('closeModalBtn').onclick = closeModal;
+document.getElementById('subModal').onclick = (e) => { if (e.target.id === 'subModal') closeModal(); };
+document.getElementById('smartFallbackModal').onclick = (e) => { if (e.target.id === 'smartFallbackModal') e.target.style.display = 'none'; };
+
+document.getElementById('reopenSubBtn').onclick = () => {
+    if (savedSubs.length === 0 && tempSubLinks.length === 0) {
+        loadSubs(true);
+    } else {
+        renderSubModal(true);
+    }
+};
+
+document.getElementById('renameSubBtn').onclick = async () => {
+    const active = getActiveSub();
+    if (!active || active.isTemp || isSubsBusy) return;
+
+    const nextName = prompt('Название подписки:', active.name);
+    if (nextName === null) return;
+    const clean = nextName.trim();
+    if (!clean) {
+        showToast('Название не может быть пустым');
+        return;
+    }
+
+    isSubsBusy = true;
+    try {
+        const res = await fetch('/subs/rename', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: active.id, name: clean })
+        });
+        const data = await res.json();
+        if (data && data.success) {
+            if (Array.isArray(data.subs)) savedSubs = data.subs;
+            renderSubModal(false);
+            showToast('Название обновлено');
+        } else {
+            showToast((data && data.error) ? data.error : 'Ошибка переименования');
+        }
+    } catch (e) {
+        alert('Ошибка связи с телевизором!');
+    } finally {
+        isSubsBusy = false;
+    }
+};
+
+document.getElementById('copySubUrlBtn').onclick = () => {
+    const active = getActiveSub();
+    if (!active || !active.url) return;
+    robustCopy(active.url).then(() => showToast('Ссылка подписки скопирована'));
+};
+
+document.getElementById('deleteSubBtn').onclick = async () => {
+    const active = getActiveSub();
+    if (!active || active.isTemp || isSubsBusy) return;
+    if (!confirm(`Удалить подписку «${active.name}»?\n(Сохранённые на ТВ серверы останутся)`)) return;
+
+    isSubsBusy = true;
+    try {
+        const res = await fetch('/subs/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: active.id })
+        });
+        const data = await res.json();
+        if (data && data.success) {
+            savedSubs = Array.isArray(data.subs) ? data.subs : [];
+            lastSubsCount = savedSubs.length;
+            if (savedSubs.length > 0) {
+                activeSubId = savedSubs[0].id;
+                renderSubModal(false);
+            } else if (tempSubLinks.length > 0) {
+                activeSubId = '__temp__';
+                renderSubModal(false);
+            } else {
+                activeSubId = '';
+                localStorage.removeItem('proxytune_active_sub_id');
+                updateReopenSubBtn();
+                closeModal();
+            }
+            showToast('Подписка удалена');
+        } else {
+            showToast((data && data.error) ? data.error : 'Ошибка удаления');
+        }
+    } catch (e) {
+        alert('Ошибка связи с телевизором!');
+    } finally {
+        isSubsBusy = false;
+    }
+};
+
+document.getElementById('refreshSubBtn').onclick = () => {
+    const active = getActiveSub();
+    if (!active || !active.url || isSubsBusy) return;
+
+    const refreshBtn = document.getElementById('refreshSubBtn');
+    const icon = refreshBtn.querySelector('svg');
+    isSubsBusy = true;
+    icon.classList.add('spin-anim');
+    refreshBtn.classList.add('disabled');
+
+    const payload = active.isTemp ? { url: active.url } : { url: active.url, subId: active.id };
+
+    fetch('/parse-sub', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    .then(res => res.json())
+    .then(data => {
+        isSubsBusy = false;
+        icon.classList.remove('spin-anim');
+        refreshBtn.classList.remove('disabled');
+        if (data.success && data.links && data.links.length > 0) {
+            if (Array.isArray(data.subs)) {
+                savedSubs = data.subs;
+                lastSubsCount = savedSubs.length;
+            }
+            if (typeof data.maxSubs === 'number' && data.maxSubs > 0) maxSubs = data.maxSubs;
+
+            if (data.subId) {
+                if (active.isTemp) {
+                    tempSubLinks = [];
+                    tempSubUrl = '';
+                    localStorage.removeItem('proxytune_sub_links');
+                    localStorage.removeItem('proxytune_last_sub_url');
+                }
+                activeSubId = data.subId;
+                renderSubModal(true);
+                showToast(data.changed === false ? 'Подписка актуальна (изменений нет)' : 'Подписка успешно обновлена!');
+            } else {
+                const prevStr = JSON.stringify(tempSubLinks);
+                const nextStr = JSON.stringify(data.links);
+                tempSubLinks = data.links;
+                activeSubId = '__temp__';
+                renderSubModal(true);
+                showToast(prevStr === nextStr ? 'Подписка актуальна (изменений нет)' : 'Список серверов обновлён!');
+            }
+        } else {
+            alert('Ошибка обновления: ' + (data.error || 'Серверы не найдены'));
+        }
+    })
+    .catch(() => {
+        isSubsBusy = false;
+        icon.classList.remove('spin-anim');
+        refreshBtn.classList.remove('disabled');
+        alert('Ошибка связи при обновлении подписки');
+    });
+};
+
 // ==================== ОПРОС СОСТОЯНИЯ ТВ ====================
 async function fetchStatus(forceRender = false) {
     if (isFetchingStatus && !forceRender) return;
@@ -668,6 +1259,11 @@ async function fetchStatus(forceRender = false) {
         isRunning = data.running;
         currentLink = data.link || '';
 
+        if (typeof data.subsCount === 'number' && data.subsCount !== lastSubsCount && !isSubsBusy) {
+            lastSubsCount = data.subsCount;
+            loadSubs(false);
+        }
+
         if (typeof data.splitRu !== 'undefined' && !isSplitBusy) {
             const prevEnabled = splitState.enabled;
             splitState.enabled = !!data.splitRu;
@@ -680,9 +1276,10 @@ async function fetchStatus(forceRender = false) {
 
         if (isRunning) {
             document.body.classList.add('connected');
-            statusText.innerText = '';
         } else {
             document.body.classList.remove('connected');
+        }
+        if (!isProcessing) {
             statusText.innerText = '';
         }
 
@@ -721,31 +1318,7 @@ async function fetchStatus(forceRender = false) {
                     if (linkText === data.link) itemDiv.classList.add('active');
 
                     itemDiv.style.cursor = 'pointer';
-
-                    itemDiv.onclick = async () => {
-                        if (isProcessing) return;
-
-                        if (isRunning) {
-                            if (linkText === data.link) {
-                                postData('/stop-vpn');
-                            } else {
-                                isProcessing = true;
-                                await fetch('/set-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ link: linkText }) });
-                                isProcessing = false;
-                                postData('/stop-vpn');
-                            }
-                        } else {
-                            if (linkText === data.link) {
-                                postData('/start-vpn');
-                            } else {
-                                isProcessing = true;
-                                await fetch('/set-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ link: linkText }) });
-                                isProcessing = false;
-                                showToast('Сервер выбран! Нажми еще раз для запуска.');
-                                fetchStatus(true);
-                            }
-                        }
-                    };
+                    itemDiv.onclick = () => selectLinkFromHistory(linkText);
 
                     const leftWrapper = document.createElement('div');
                     leftWrapper.style.display = 'flex';
@@ -811,7 +1384,7 @@ async function fetchStatus(forceRender = false) {
                     delBtn.innerHTML = trashSvg;
                     delBtn.onclick = (e) => {
                         e.stopPropagation();
-                        if (isRunning && linkText === data.link) {
+                        if (isRunning && linkText === currentLink) {
                             alert('Отключите VPN перед удалением активного сервера!');
                             return;
                         }
@@ -857,11 +1430,10 @@ btn.onclick = () => {
     if (isProcessing) return;
     if (!isTvConnected) { alert('Ошибка связи с телевизором!'); return; }
     if (!currentLink && !isRunning) { alert('Сначала добавьте конфигурацию!'); return; }
-    statusText.innerText = isRunning ? 'Остановка...' : 'Запуск...';
-    postData(isRunning ? '/stop-vpn' : '/start-vpn');
+    postData(isRunning ? '/stop-vpn' : '/start-vpn', {}, isRunning ? 'Остановка...' : 'Запуск...');
 };
 
-document.getElementById('sendBtn').onclick = () => {
+document.getElementById('sendBtn').onclick = async () => {
     if (isProcessing) return;
 
     const val = document.getElementById('vlessInput').value.trim();
@@ -877,21 +1449,16 @@ document.getElementById('sendBtn').onclick = () => {
             return;
         }
 
-        if (isRunning) {
-            isProcessing = true;
-            fetch('/send-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ link: val }) })
-            .then(() => {
-                isProcessing = false;
-                showToast('AmneziaWG добавлен. VPN остановлен.');
-                postData('/stop-vpn');
-            });
-        } else {
-            postData('/send-link', { link: val });
-            showToast('AmneziaWG добавлен! Нажми еще раз для запуска.');
+        const ok = await sendLinkAction(
+            val,
+            'AmneziaWG добавлен! Нажми еще раз для запуска.',
+            'AmneziaWG добавлен. VPN остановлен.'
+        );
+        if (ok) {
+            document.getElementById('vlessInput').value = '';
+            clearInputBtn.style.display = 'none';
+            vlessInput.style.height = '80px';
         }
-        document.getElementById('vlessInput').value = '';
-        clearInputBtn.style.display = 'none';
-        vlessInput.style.height = '80px';
         return;
     }
 
@@ -900,14 +1467,27 @@ document.getElementById('sendBtn').onclick = () => {
 
     lines.forEach(line => {
         const cleanLine = line.trim();
-        if (cleanLine.startsWith('vless://') || cleanLine.startsWith('trojan://') || cleanLine.startsWith('ss://') || cleanLine.startsWith('socks5://')) {
+        const lowerLine = cleanLine.toLowerCase();
+        if (
+            lowerLine.startsWith('vless://') ||
+            lowerLine.startsWith('vmess://') ||
+            lowerLine.startsWith('trojan://') ||
+            lowerLine.startsWith('ss://') ||
+            lowerLine.startsWith('socks5://') ||
+            lowerLine.startsWith('socks://') ||
+            lowerLine.startsWith('socks5h://')
+        ) {
             let serverName = 'Неизвестный сервер';
-            const hashIndex = cleanLine.indexOf('#');
-            if (hashIndex !== -1) {
-                try { serverName = decodeURIComponent(cleanLine.substring(hashIndex + 1)); }
-                catch (e) { serverName = cleanLine.substring(hashIndex + 1); }
-            } else {
+            if (lowerLine.startsWith('vmess://') || /^(socks5h?|socks):\/\//.test(lowerLine)) {
                 serverName = formatLinkName(cleanLine);
+            } else {
+                const hashIndex = cleanLine.indexOf('#');
+                if (hashIndex !== -1) {
+                    try { serverName = decodeURIComponent(cleanLine.substring(hashIndex + 1)); }
+                    catch (e) { serverName = cleanLine.substring(hashIndex + 1); }
+                } else {
+                    serverName = formatLinkName(cleanLine);
+                }
             }
             validLinks.push({ name: serverName, link: cleanLine });
         }
@@ -915,35 +1495,37 @@ document.getElementById('sendBtn').onclick = () => {
 
     if (validLinks.length > 0) {
         if (validLinks.length === 1) {
-            if (isRunning) {
-                isProcessing = true;
-                fetch('/send-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ link: validLinks[0].link }) })
-                .then(() => {
-                    isProcessing = false;
-                    showToast('Сервер выбран. VPN остановлен.');
-                    postData('/stop-vpn');
-                });
-            } else {
-                postData('/send-link', { link: validLinks[0].link });
-                showToast('Сервер выбран! Нажми еще раз для запуска.');
+            const ok = await sendLinkAction(
+                validLinks[0].link,
+                'Сервер выбран! Нажми еще раз для запуска.',
+                'Сервер выбран. VPN остановлен.'
+            );
+            if (ok) {
+                document.getElementById('vlessInput').value = '';
+                clearInputBtn.style.display = 'none';
+                vlessInput.style.height = '80px';
             }
-            document.getElementById('vlessInput').value = '';
         } else {
-            showServersModal(validLinks);
+            tempSubLinks = validLinks;
+            tempSubUrl = '';
+            activeSubId = '__temp__';
+            renderSubModal(true);
             document.getElementById('vlessInput').value = '';
+            clearInputBtn.style.display = 'none';
+            vlessInput.style.height = '80px';
         }
-        clearInputBtn.style.display = 'none';
-        vlessInput.style.height = '80px';
         return;
     }
 
-    const isUrl = val.startsWith('http://') || val.startsWith('https://');
-    const payload = isUrl ? { url: val } : { text: val };
+    const unwrappedVal = unwrapSubInput(val);
+    const isHttpUrl = /^https?:\/\//i.test(unwrappedVal);
+    const isEncryptedHapp = /^happ:\/\/crypt/i.test(unwrappedVal);
+    const payload = (isHttpUrl || isEncryptedHapp) ? { url: unwrappedVal } : { text: val };
 
     const btnSend = document.getElementById('sendBtn');
     const originalHTML = btnSend.innerHTML;
 
-    btnSend.innerHTML = `<svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg> <span>${isUrl ? 'Загрузка...' : 'Обработка...'}</span>`;
+    btnSend.innerHTML = `<svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg> <span>${isHttpUrl ? 'Загрузка...' : 'Обработка...'}</span>`;
     btnSend.disabled = true;
 
     fetch('/parse-sub', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
@@ -952,15 +1534,50 @@ document.getElementById('sendBtn').onclick = () => {
         btnSend.innerHTML = originalHTML;
         btnSend.disabled = false;
         if (data.success && data.links && data.links.length > 0) {
-            if (isUrl) localStorage.setItem('proxytune_last_sub_url', val);
-            showServersModal(data.links);
+            if (Array.isArray(data.subs)) {
+                savedSubs = data.subs;
+                lastSubsCount = savedSubs.length;
+            }
+            if (typeof data.maxSubs === 'number' && data.maxSubs > 0) maxSubs = data.maxSubs;
+
+            if (data.subId) {
+                activeSubId = data.subId;
+                tempSubLinks = [];
+                tempSubUrl = '';
+                renderSubModal(true);
+            } else {
+                tempSubLinks = data.links;
+                tempSubUrl = isHttpUrl ? unwrappedVal : '';
+                activeSubId = '__temp__';
+                renderSubModal(true);
+                if (data.limitReached) {
+                    showToast(`Слоты подписок заполнены (${maxSubs}/${maxSubs}). Удалите лишнюю для сохранения.`);
+                }
+            }
+
             document.getElementById('vlessInput').value = '';
             clearInputBtn.style.display = 'none';
             vlessInput.style.height = '80px';
         } else {
             const errorMsg = data.error || '';
-            if (errorMsg.includes('403') || errorMsg.includes('Сбой сети') || errorMsg.includes('Блокировка HTML') || errorMsg.includes('Серверы не найдены')) {
-                document.getElementById('smartFallbackLink').href = val;
+            if (
+                errorMsg.includes('403') ||
+                errorMsg.includes('Сбой сети') ||
+                errorMsg.includes('Блокировка HTML') ||
+                errorMsg.includes('Серверы не найдены') ||
+                errorMsg.includes('happ://crypt') ||
+                errorMsg.includes('Зашифрованная подписка')
+            ) {
+                const fallbackLinkEl = document.getElementById('smartFallbackLink');
+                if (fallbackLinkEl) {
+                    if (isHttpUrl) {
+                        fallbackLinkEl.href = unwrappedVal;
+                        fallbackLinkEl.style.display = 'block';
+                    } else {
+                        fallbackLinkEl.href = '#';
+                        fallbackLinkEl.style.display = 'none';
+                    }
+                }
                 document.getElementById('smartFallbackModal').style.display = 'flex';
             } else {
                 alert('Ошибка: ' + (errorMsg || 'Неизвестная ошибка парсинга'));
@@ -974,127 +1591,12 @@ document.getElementById('sendBtn').onclick = () => {
     });
 };
 
-// ==================== МОДАЛКА ПОДПИСКИ ====================
-function showServersModal(links, autoOpen = true) {
-    localStorage.setItem('proxytune_sub_links', JSON.stringify(links));
-    document.getElementById('subServerCount').innerText = links.length;
-
-    const savedUrl = localStorage.getItem('proxytune_last_sub_url');
-    const refreshBtn = document.getElementById('refreshSubBtn');
-    refreshBtn.style.display = savedUrl ? 'flex' : 'none';
-
-    const list = document.getElementById('serverList');
-    list.innerHTML = '';
-
-    links.forEach(item => {
-        const li = document.createElement('li');
-        li.className = 'server-item-modal';
-        li.style.display = 'flex';
-        li.style.justifyContent = 'space-between';
-        li.style.alignItems = 'center';
-
-        const nameBlock = document.createElement('div');
-        nameBlock.className = 'server-name-modal';
-        nameBlock.innerText = item.name;
-        nameBlock.style.flex = '1';
-        nameBlock.style.overflow = 'hidden';
-        nameBlock.style.textOverflow = 'ellipsis';
-        nameBlock.style.whiteSpace = 'nowrap';
-
-        nameBlock.onclick = async () => {
-            if (isProcessing) return;
-
-            if (isRunning) {
-                isProcessing = true;
-                await fetch('/send-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ link: item.link }) });
-                isProcessing = false;
-                showToast('Сервер выбран. VPN остановлен.');
-                postData('/stop-vpn');
-            } else {
-                isProcessing = true;
-                await fetch('/send-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ link: item.link }) });
-                isProcessing = false;
-                showToast('Сервер выбран! Нажми еще раз для запуска.');
-                fetchStatus(true);
-            }
-        };
-
-        const pingWrapper = document.createElement('div');
-        pingWrapper.style.display = 'flex';
-        pingWrapper.style.alignItems = 'center';
-        pingWrapper.style.gap = '8px';
-        pingWrapper.style.marginLeft = '10px';
-
-        const pingResult = document.createElement('span');
-        pingResult.style.fontSize = '12px';
-        pingResult.style.fontWeight = '600';
-        pingResult.style.display = 'none';
-
-        const pingBtn = document.createElement('div');
-        pingBtn.innerHTML = pingSvg;
-        pingBtn.style.cursor = 'pointer';
-        pingBtn.style.color = 'var(--text-muted, #7d8896)';
-        pingBtn.style.display = 'flex';
-        pingBtn.style.alignItems = 'center';
-        pingBtn.onclick = (e) => { e.stopPropagation(); checkPing(item.link, pingResult, pingBtn); };
-
-        pingWrapper.appendChild(pingResult);
-        pingWrapper.appendChild(pingBtn);
-        li.appendChild(nameBlock);
-        li.appendChild(pingWrapper);
-        list.appendChild(li);
-    });
-
-    document.getElementById('reopenSubBtn').style.display = 'flex';
-    if (autoOpen) document.getElementById('subModal').style.display = 'flex';
-}
-
-function closeModal() { document.getElementById('subModal').style.display = 'none'; }
-document.getElementById('closeModalBtn').onclick = closeModal;
-document.getElementById('subModal').onclick = (e) => { if (e.target.id === 'subModal') closeModal(); };
-document.getElementById('smartFallbackModal').onclick = (e) => { if (e.target.id === 'smartFallbackModal') e.target.style.display = 'none'; };
-document.getElementById('reopenSubBtn').onclick = () => { document.getElementById('subModal').style.display = 'flex'; };
-
 document.getElementById('clearBtn').onclick = () => {
     if (isProcessing) return;
     if (isRunning) { alert('Сначала отключите VPN!'); return; }
     if (confirm('Очистить историю? (Избранные сервера не удалятся)')) {
         postData('/clear-history');
     }
-};
-
-document.getElementById('refreshSubBtn').onclick = () => {
-    const savedUrl = localStorage.getItem('proxytune_last_sub_url');
-    if (!savedUrl) return;
-
-    const refreshBtn = document.getElementById('refreshSubBtn');
-    const icon = refreshBtn.querySelector('svg');
-    icon.classList.add('spin-anim');
-    refreshBtn.classList.add('disabled');
-
-    fetch('/parse-sub', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: savedUrl }) })
-    .then(res => res.json())
-    .then(data => {
-        icon.classList.remove('spin-anim');
-        refreshBtn.classList.remove('disabled');
-        if (data.success && data.links && data.links.length > 0) {
-            const oldLinksStr = localStorage.getItem('proxytune_sub_links') || '[]';
-            const newLinksStr = JSON.stringify(data.links);
-            if (oldLinksStr === newLinksStr) {
-                showToast('Подписка актуальна (изменений нет)');
-            } else {
-                showServersModal(data.links, true);
-                showToast('Подписка успешно обновлена!');
-            }
-        } else {
-            alert('Ошибка обновления: ' + (data.error || 'Серверы не найдены'));
-        }
-    })
-    .catch(() => {
-        icon.classList.remove('spin-anim');
-        refreshBtn.classList.remove('disabled');
-        alert('Ошибка связи при обновлении подписки');
-    });
 };
 
 // ==================== ДИАГНОСТИКА ====================
@@ -1140,14 +1642,6 @@ function copyDiagnostics() {
         alert('Не удалось скопировать.');
     }
 }
-
-try {
-    const savedLinks = localStorage.getItem('proxytune_sub_links');
-    if (savedLinks) {
-        const parsedLinks = JSON.parse(savedLinks);
-        if (Array.isArray(parsedLinks) && parsedLinks.length > 0) showServersModal(parsedLinks, false);
-    }
-} catch (e) {}
 
 // ==================== ПОСЛЕДОВАТЕЛЬНЫЙ ОПРОС И ДИНАМИЧЕСКИЕ ССЫЛКИ ====================
 let pollTimer = null;

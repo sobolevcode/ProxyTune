@@ -56,8 +56,8 @@
         <div class="connect-text" id="statusText">Загрузка...</div>
 
         <div class="link-box" style="position: relative;">
-            <textarea id="vlessInput" placeholder="Вставьте ссылку на подписку или конфигурацию (vless://, trojan://, AWG, JSON)..." spellcheck="false" style="padding-right: 40px; min-height: 80px; height: 80px; max-height: 250px; resize: none; overflow-y: auto; transition: height 0.2s ease;"></textarea>
-            
+            <textarea id="vlessInput" placeholder="Вставьте ссылку на подписку или конфиг:&#10;VLESS, VMess, Trojan, SS, SOCKS5, AWG, JSON" spellcheck="false" style="padding-right: 40px; min-height: 80px; height: 80px; max-height: 250px; resize: none; overflow-y: auto; transition: height 0.2s ease;"></textarea>
+
             <button id="clearInputBtn" style="display: none; position: absolute; top: 12px; right: 10px; background: rgba(255,255,255,0.1); border: none; color: #cbd5e1; cursor: pointer; padding: 6px; border-radius: 50%; width: 28px; height: 28px; align-items: center; justify-content: center; z-index: 10;">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
                     <path d="M12 2C6.47 2 2 6.47 2 12s4.47 10 10 10 10-4.47 10-10S17.53 2 12 2zm5 13.59L15.59 17 12 13.41 8.41 17 7 15.59 10.59 12 7 8.41 8.41 7 12 10.59 15.59 7 17 8.41 13.41 12 17 15.59z"/>
@@ -70,6 +70,7 @@
                 <b>AmneziaWG:</b> копируйте конфиг целиком, начиная с <code style="background: rgba(255,255,255,0.08); padding: 2px 5px; border-radius: 4px; color: #3dd9b8; font-family: monospace;">[Interface]</code> и до самого конца
             </div>
             <div><b>SOCKS5:</b> socks5://login:pass@ip:port</div>
+            <div><b>SOCKS5:</b> socks5://ip:port (подключение по LAN)</div>
             <div style="margin-top: 4px;">Также поддерживаются подписки и конфиги <b>.json</b></div>
         </div>
 
@@ -86,7 +87,7 @@
 
         <button class="tv-btn" id="reopenSubBtn" style="display: none; margin-top: 10px; background-color: transparent; border: 1px solid #3dd9b8; color: #3dd9b8;">
             <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
-            <span>Выбрать сервер из подписки</span>
+            <span id="reopenSubBtnText">Подписки</span>
         </button>
     </div>
 
@@ -151,12 +152,12 @@
     </div>
 </div>
 
-<!-- Модальное окно серверов -->
+<!-- Модальное окно серверов и подписок -->
 <div id="subModal" class="modal-overlay" style="display: none;">
-    <div class="modal-content">
+    <div class="modal-content sub-modal-content">
         <div class="modal-header-modern">
             <h3 class="modal-title-wrap">
-                <span>Выберите сервер</span>
+                <span id="subModalTitle">Подписки</span>
                 <span id="subServerCount" class="server-counter-badge">0</span>
             </h3>
             <div class="modal-actions">
@@ -171,16 +172,36 @@
             </div>
         </div>
         <div class="modal-body">
-            <div style="font-size: 13px; color: #cbd5e1; background: rgba(61, 217, 184, 0.05); padding: 12px; border-radius: 8px; margin-bottom: 15px; text-align: left; border: 1px solid rgba(61, 217, 184, 0.2); line-height: 1.5;">
-                <div style="margin-bottom: 6px;">
-                    <b style="color: #3dd9b8;">💡 Сервер не работает?</b><br>
-                    Нажми на кнопку «Обновить» сверху — IP-адреса обновятся также в слотах на экране ТВ.
+            <div id="subTabsWrap" class="sub-tabs-wrap" style="display: none;"></div>
+
+            <div id="subMetaBar" class="sub-meta-bar" style="display: none;">
+                <div class="sub-meta-info">
+                    <div id="subMetaName" class="sub-meta-name"></div>
+                    <div id="subMetaSub" class="sub-meta-sub"></div>
                 </div>
-                <div style="font-size: 12px; color: #94a3b8;">
+                <div class="sub-meta-actions">
+                    <button id="renameSubBtn" class="sub-meta-btn" type="button" title="Переименовать">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 16px; height: 16px;"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+                    </button>
+                    <button id="copySubUrlBtn" class="sub-meta-btn" type="button" title="Скопировать ссылку">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 16px; height: 16px;"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                    </button>
+                    <button id="deleteSubBtn" class="sub-meta-btn danger" type="button" title="Удалить подписку">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 16px; height: 16px;"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                    </button>
+                </div>
+            </div>
+
+            <div class="sub-tip-box">
+                <div style="margin-bottom: 4px;">
+                    <b style="color: #3dd9b8;">💡 Сервер не работает?</b>
+                    Нажми «Обновить» сверху — адреса обновятся и в слотах на ТВ.
+                </div>
+                <div style="font-size: 12px; opacity: 0.78;">
                     <i>*Чтобы проверить пинг, сначала отключите текущее VPN-подключение.</i>
                 </div>
             </div>
-            <ul id="serverList" class="server-list-modal" style="list-style: none; padding: 0; margin: 0; max-height: 280px; overflow-y: auto;"></ul>
+            <ul id="serverList" class="server-list-modal"></ul>
         </div>
     </div>
 </div>

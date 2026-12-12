@@ -94,12 +94,60 @@ function apiCall(endpoint, method, body) {
     });
 }
 
+function decodeJsonName(jsonStr) {
+    try {
+        var obj = JSON.parse(jsonStr);
+        if (obj && typeof obj === 'object') {
+            var r = obj.remarks || obj.remark || (obj.meta && obj.meta.serverDescription);
+            if (r && String(r).trim()) {
+                var name = String(r).trim();
+                return name.length > 45 ? (name.substring(0, 45) + '...') : name;
+            }
+        }
+    } catch (e) {}
+    return '[JSON] Конфиг';
+}
+
+function decodeVmessName(vmessUrl) {
+    try {
+        var body = vmessUrl.substring(8).trim();
+        var hashIdx = body.indexOf('#');
+        if (hashIdx !== -1) body = body.substring(0, hashIdx);
+        var clean = body.replace(/[\r\n\s]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+        while (clean.length % 4 !== 0) clean += '=';
+        var binStr = window.atob(clean);
+        var decodedStr = binStr;
+        try {
+            var hex = '';
+            for (var bi = 0; bi < binStr.length; bi++) {
+                var code = binStr.charCodeAt(bi).toString(16);
+                hex += '%' + (code.length < 2 ? '0' + code : code);
+            }
+            decodedStr = decodeURIComponent(hex);
+        } catch (e1) {}
+        var obj = JSON.parse(decodedStr);
+        if (obj) {
+            if (obj.ps && String(obj.ps).trim()) {
+                var ps = String(obj.ps).trim();
+                return ps.length > 45 ? (ps.substring(0, 45) + '...') : ps;
+            }
+            if (obj.add) {
+                return 'vmess://' + obj.add + (obj.port ? (':' + obj.port) : '');
+            }
+        }
+    } catch (e) {}
+    return null;
+}
+
 function formatLinkName(url, customName) {
     try {
         if (!url) return 'Пусто';
         var cleanUrl = url.trim();
 
-        if (cleanUrl.indexOf('{') === 0) return '[JSON] Конфиг';
+        if (cleanUrl.indexOf('{') === 0) {
+            if (customName && customName !== cleanUrl) return customName;
+            return decodeJsonName(cleanUrl);
+        }
 
         if (cleanUrl.indexOf('[Interface]') !== -1) {
             var matchEndpoint = cleanUrl.match(/Endpoint\s*=\s*([a-zA-Z0-9\.\-\:]+)/i);
@@ -110,6 +158,11 @@ function formatLinkName(url, customName) {
         }
 
         if (customName && customName !== cleanUrl && customName !== 'AmneziaWG Сервер') return customName;
+
+        if (cleanUrl.toLowerCase().indexOf('vmess://') === 0) {
+            var vmName = decodeVmessName(cleanUrl);
+            if (vmName) return vmName;
+        }
 
         var hashIndex = cleanUrl.lastIndexOf('#');
         if (hashIndex !== -1) {
@@ -390,22 +443,41 @@ if (serverItems) {
                         stopVPN();
                     } else {
                         btnToggle.disabled = true;
-                        apiCall('/set-link', 'POST', { link: clickedLink }).then(function() {
-                            currentLink = clickedLink;
-                            stopVPN();
-                        });
+                        apiCall('/set-link', 'POST', { link: clickedLink })
+                            .then(function(data) {
+                                if (data && data.success) {
+                                    currentLink = clickedLink;
+                                    stopVPN();
+                                } else {
+                                    btnToggle.disabled = false;
+                                    showToast('Не удалось переключить сервер', 'error');
+                                }
+                            })
+                            .catch(function() {
+                                btnToggle.disabled = false;
+                                showToast('Сервер недоступен', 'error');
+                            });
                     }
                 } else {
                     if (clickedLink === currentLink) {
                         startVPN();
                     } else {
                         btnToggle.disabled = true;
-                        apiCall('/set-link', 'POST', { link: clickedLink }).then(function() {
-                            showToast('Сервер выбран! Нажмите еще раз для запуска.', 'success');
-                            currentLink = clickedLink;
-                            btnToggle.disabled = false;
-                            checkLinkStatus();
-                        });
+                        apiCall('/set-link', 'POST', { link: clickedLink })
+                            .then(function(data) {
+                                btnToggle.disabled = false;
+                                if (data && data.success) {
+                                    showToast('Сервер выбран! Нажмите еще раз для запуска.', 'success');
+                                    currentLink = clickedLink;
+                                    checkLinkStatus();
+                                } else {
+                                    showToast('Не удалось выбрать сервер', 'error');
+                                }
+                            })
+                            .catch(function() {
+                                btnToggle.disabled = false;
+                                showToast('Сервер недоступен', 'error');
+                            });
                     }
                 }
             });
@@ -425,7 +497,9 @@ if (btnClear) {
     btnClear.addEventListener('click', function() {
         if (btnToggle.disabled) return;
         if (isRunning) { showToast('Остановите VPN перед очисткой', 'error'); return; }
-        apiCall('/clear-history', 'POST').then(function() { showToast('История очищена', 'info'); checkLinkStatus(); });
+        apiCall('/clear-history', 'POST')
+            .then(function() { showToast('История очищена', 'info'); checkLinkStatus(); })
+            .catch(function() { showToast('Сервер недоступен', 'error'); });
     });
     btnClear.addEventListener('keydown', function(e) {
         if (e.keyCode === 13 || e.key === 'Enter') {

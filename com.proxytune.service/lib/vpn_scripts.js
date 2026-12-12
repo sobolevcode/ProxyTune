@@ -89,6 +89,10 @@ function createVpnScripts(ctx) {
         var outbound = parsers.UniversalParser(link);
         if (!outbound) return callback(new Error('Добавьте ссылку или JSON вашего VPN-провайдера'));
 
+        if (outbound.unsupported_transport) {
+            return callback(new Error('Транспорт "' + outbound.unsupported_transport + '" удалён в Xray 26 и не поддерживается'));
+        }
+
         var serverHostname = outbound.server || '';
         if (!/^[a-zA-Z0-9._:-]+$/.test(serverHostname)) {
             return callback(new Error('Недопустимое имя VPN-сервера'));
@@ -140,7 +144,13 @@ function createVpnScripts(ctx) {
 
                 startCmds.push('GW=$(ip route | awk \'/^default/ {for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}\')');
                 startCmds.push('IFACE=$(ip route | awk \'/^default/ {for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}\')');
-                startCmds.push('if [ -n "$GW" ] && [ -n "$IFACE" ]; then');
+                startCmds.push('ROUTE_INFO=$(ip route get ' + resolvedIp + ' 2>/dev/null | head -n 1)');
+                startCmds.push('IS_ONLINK=0');
+                startCmds.push('case "$ROUTE_INFO" in *" via "*) IS_ONLINK=0;; *" dev "*) IS_ONLINK=1;; esac');
+                startCmds.push('if [ "$IS_ONLINK" = "1" ]; then');
+                startCmds.push('  if [ -z "$IFACE" ]; then IFACE=$(echo "$ROUTE_INFO" | awk \'{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}\'); fi');
+                startCmds.push('  echo \'[INFO] Сервер в локальной сети (on-link), маршрут через шлюз не требуется\' >> ' + ctx.START_LOG);
+                startCmds.push('elif [ -n "$GW" ] && [ -n "$IFACE" ]; then');
                 startCmds.push('  (ip route replace ' + resolvedIp + ' via $GW dev $IFACE 2>/dev/null || ip route add ' + resolvedIp + ' via $GW dev $IFACE 2>/dev/null) && echo ' + resolvedIp + ' > ' + ctx.ENDPOINT_ROUTE_FILE);
                 startCmds.push('elif [ -n "$IFACE" ]; then');
                 startCmds.push('  (ip route replace ' + resolvedIp + ' dev $IFACE 2>/dev/null || ip route add ' + resolvedIp + ' dev $IFACE 2>/dev/null) && echo ' + resolvedIp + ' > ' + ctx.ENDPOINT_ROUTE_FILE);
@@ -149,7 +159,11 @@ function createVpnScripts(ctx) {
                 startCmds.push('fi');
 
                 if (outbound.type === 'amneziawg') {
-                    fs.writeFileSync(ctx.AWG_CONFIG_PATH, outbound.raw_config);
+                    var awgConfText = outbound.raw_config.replace(
+                        /^(\s*Endpoint\s*=\s*)([a-zA-Z0-9\.\-]+)(:\d+)/im,
+                        '$1' + resolvedIp + '$3'
+                    );
+                    fs.writeFileSync(ctx.AWG_CONFIG_PATH, awgConfText);
                     startCmds.push('chmod 755 ' + ctx.BIN_AWG_GO + ' ' + ctx.BIN_AWG_TOOL);
                     startCmds.push('echo \'[START] Запуск AmneziaWG...\' >> ' + ctx.START_LOG);
 

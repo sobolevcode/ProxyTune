@@ -1,6 +1,6 @@
 {
   "name": "com.proxytune.service",
-  "version": "2.5.1",
+  "version": "2.5.2",
   "main": "proxy_service.js",
   "engines": {
     "node": ">=0.10.0"
