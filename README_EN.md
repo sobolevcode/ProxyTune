@@ -4,15 +4,15 @@
 
 # ProxyTune for LG webOS
 
-A multi-protocol system-level VPN client for LG webOS Smart TVs (4.0–26) managed from your smartphone. Runs directly at the TV OS level without intermediate wrappers like `tun2socks`.
+A multi-protocol system-level VPN client for LG webOS TVs (4.0–26) with smartphone control. Runs directly at the TV OS level without intermediate wrappers like `tun2socks`.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/sobolevcode/sobolevcode.github.io/refs/heads/main/image/251.png" alt="ProxyTune Preview" width="600">
+  <img src="https://raw.githubusercontent.com/sobolevcode/sobolevcode.github.io/refs/heads/main/image/252.png" alt="ProxyTune Preview" width="600">
 </p>
 
 > [!WARNING]
-> **Important Update Rule:** Because ProxyTune operates at a deep system level, always perform a **clean update**:
-> 1. Open your current version of ProxyTune and **disconnect the VPN**.
+> **Update rule:** since ProxyTune operates at a deep system level, updates must be performed as a **clean install only**:
+> 1. Open your current version of ProxyTune and **stop the VPN**.
 > 2. **Uninstall** the old version from your TV (via Homebrew Channel).
 > 3. Install the new version.
 >
@@ -22,22 +22,25 @@ A multi-protocol system-level VPN client for LG webOS Smart TVs (4.0–26) manag
 
 ## Key Features
 
-* **Dual-Core Architecture:** Supports **Xray-core** (VLESS, Reality, Trojan, etc.) and **AmneziaWG (AWG 3.1)**, including pasting raw config text (`[Interface]` / `[Peer]`) and importing `.conf` files.
-* **Mobile Web UI:** Manage servers, subscriptions, an 8-slot history list with Favorites, and HWID subscription support directly from your phone. Includes Dark/Light themes and RU/EN localization.
-* **webOS 26 Support (Recent Firmwares):** Tested on firmwares `43.21.59`, `43.21.77`, and `43.21.96`.
-* **System Autostart & Clean Shutdown:** Automatic startup via `/var/lib/webosbrew/init.d/99-proxytune`, reliable cleanup of background processes, `iptables` rule teardown, and IPv6 restoration on disconnect.
-* **Built-in Diagnostics:** View startup logs, Xray/AWG logs, and run connection tests directly in the UI.
+* **Two cores in one client:** supports **Xray-core** (VLESS, Reality, VMess, Trojan, Shadowsocks, SOCKS5 — including LAN connections via `socks5://ip:port`, as well as `.json` configs) and **AmneziaWG (AWG 3.1)**, including pasting raw config text (`[Interface]` / `[Peer]`) and importing files (`.conf`, `.json`, `.txt`).
+* **Subscription Manager (up to 6 slots):** subscriptions are stored directly on the TV (`subscriptions.json`), stay synced across all devices on your local network, and persist after clearing browser cache. Includes tabs, renaming, refreshing with per-subscription server isolation via `subId`, URL copying, deletion, and private HWID subscriptions.
+* **Split Tunneling (RU services & custom domains):** an "RU Services" toggle on the TV and mobile UI to route Russian services directly outside the VPN (supported for Xray protocols). Includes a built-in database of 48 domains (Kinopoisk, Okko, Wink, START, PREMIER, plus `.ru`, `.su`, `.рф` zones) with per-rule toggling, custom domains (stored on the TV in `split_config.json`), and direct domain import from **ProxyTune Domain Sniffer**.
+* **Mobile Web UI & 16 server slots:** manage servers, subscriptions, ping checks, and a 16-slot history with Favorites (2×8 grid on TV with remote navigation). Features dark and light themes, plus a 3-step onboarding guide on first launch.
+* **webOS 26 support (latest firmware):** tested on firmware versions `43.21.59`, `43.21.77`, and `43.21.96`.
+* **System autostart & clean shutdown:** automatic startup via `/var/lib/webosbrew/init.d/99-proxytune`, reliable termination of background processes, `iptables` rule cleanup, and IPv6 restoration upon stopping.
+* **Built-in diagnostics:** view startup logs, Xray/AWG logs, and run connection tests directly from the TV and smartphone interface.
 
 ---
 
-## Under the Hood: Why Bundled Binaries Are Needed
+## Under the Hood & Why Built-in Binaries Are Included
 
-ProxyTune bundles standalone static binaries—each addressing a specific limitation of the locked-down LG webOS environment:
+The app bundles standalone static 32-bit ARM binaries built for the LG webOS environment — each solving a specific limitation of the closed TV OS:
 
-* **Xray-core (Native TUN):** Brings up the `tun0` interface natively without the legacy `tun2socks` bridge. As a result, the entire VPN tunnel uses only **~15 MB of RAM** and keeps CPU overhead minimal on TV hardware.
-* **AmneziaWG (`amneziawg-go` + `awg`):** Stock LG TV Linux kernels lack WireGuard and AmneziaWG kernel modules. The `awg0` tunnel therefore runs in userspace via `amneziawg-go`, while the `awg` utility applies configurations and obfuscation parameters (AWG 3.1).
-* **Static `curl` (`curl-modern`):** On older webOS versions (4.x–5.x), the built-in Node.js and OpenSSL stacks are heavily outdated and root CA certificates have long expired—causing standard requests to fail when fetching subscriptions from modern servers (TLS 1.3, Cloudflare, etc.). The bundled standalone `curl-modern` binary resolves this and ensures reliable subscription downloads across firmware versions.
-* **Hybrid Execution Model (`uid=0` / `luna-send-pub`):** On earlier webOS versions, the background service runs directly as `root`, whereas recent webOS 26 firmwares start services with restricted privileges. When not running as `uid=0`, ProxyTune automatically executes privileged networking commands through the Homebrew Channel bus (`luna-send-pub` to `org.webosbrew.hbchannel.service/exec`).
+* **Xray-core (native TUN):** brings up the `tun0` network interface directly without relying on the legacy `tun2socks` layer. As a result, the entire VPN tunnel uses only **~15 MB of RAM** and keeps CPU load minimal.
+* **AmneziaWG (`amneziawg-go` + `awg`):** stock LG TV Linux kernels do not include WireGuard or AmneziaWG kernel modules. The `awg0` tunnel therefore runs in userspace via `amneziawg-go`, while the `awg` utility applies configuration and obfuscation parameters (AWG 3.1).
+* **Static `curl` (`curl-modern`):** older webOS versions (4.x–5.x) ship with outdated Node.js and OpenSSL builds, causing standard requests to fail during TLS handshakes when fetching subscriptions from modern servers (TLS 1.3, modern ciphers, Cloudflare, etc.). Bundling `curl-modern` alongside a fallback Node fetcher resolves this across firmware versions.
+* **Hybrid launch mechanism (`uid=0` / `luna-send-pub`):** on earlier webOS releases the service runs directly as `root`, whereas newer webOS 26 firmware launches it with restricted privileges. When `uid=0` is unavailable, ProxyTune automatically forwards privileged network commands through the Homebrew Channel bus (`luna-send-pub` to `org.webosbrew.hbchannel.service/exec`).
+
 
 ---
 
