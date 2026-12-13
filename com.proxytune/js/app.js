@@ -3,14 +3,12 @@ var MAX_SLOTS = 16;
 
 var btnToggle = document.getElementById('btnToggle');
 var btnCaption = document.querySelector('.button-caption');
-var connectionStatus = document.getElementById('connectionStatus');
 var ipSpan = document.getElementById('ip-address');
 var linkStatusSpan = document.getElementById('linkStatus');
 var toastEl = document.getElementById('toast');
 var serverItems = document.querySelectorAll('.server-item');
 var tvSlotCounter = document.getElementById('tvSlotCounter');
 var btnClear = document.querySelector('.clear-history');
-var debugConsole = document.getElementById('debugConsole');
 
 var statusDot = document.getElementById('status-dot');
 var statusText = document.getElementById('status-text');
@@ -29,21 +27,12 @@ var hasLink = false;
 var currentLink = '';
 var serviceStarted = false;
 var lastDrawnIp = '';
+var lastStatusSig = '';
 
 var isCheckingStatus = false;
 
 var visibleServerCount = 0;
-
-function logToScreen(text, isError) {
-    if (!debugConsole) return;
-    var time = new Date().toLocaleTimeString();
-    var prefix = isError ? 'ERR: ' : 'LOG: ';
-    var color = isError ? '#ff6b6b' : '#3dd9b8';
-    var span = document.createElement('span');
-    span.style.color = color;
-    span.textContent = '[' + time + '] ' + prefix + text + '\n';
-    debugConsole.insertBefore(span, debugConsole.firstChild);
-}
+var linkHistoryCache = [];
 
 window.lunaBridges = [];
 function createLunaBridge() {
@@ -192,12 +181,21 @@ function formatLinkName(url, customName) {
     }
 }
 
+function findHistoryItemByLink(link) {
+    for (var i = 0; i < linkHistoryCache.length; i++) {
+        var item = linkHistoryCache[i];
+        if (item && typeof item === 'object' && item.link === link) {
+            return item;
+        }
+    }
+    return null;
+}
+
 function startVPN() {
     if (!currentLink) { showToast('Отправьте ссылку с телефона', 'error'); return; }
 
     if (btnCaption) btnCaption.textContent = 'Запуск...';
     btnToggle.disabled = true;
-    logToScreen('Запускаем VPN через сервис...', false);
 
     apiCall('/start-vpn', 'POST')
         .then(function(data) {
@@ -210,19 +208,19 @@ function startVPN() {
                 } else {
                     showToast('VPN запущен!', 'success');
                 }
-                logToScreen('VPN успешно запущен', false);
             } else {
                 isRunning = false;
                 var errMsg = (data && data.error) ? data.error : 'Ошибка запуска';
                 showToast(errMsg, 'error');
-                logToScreen(errMsg, true);
             }
+            lastStatusSig = '';
             updateUI();
         })
         .catch(function() {
             btnToggle.disabled = false;
             isRunning = false;
             showToast('Сервер недоступен', 'error');
+            lastStatusSig = '';
             updateUI();
         });
 }
@@ -240,11 +238,13 @@ function stopVPN() {
             } else {
                 showToast((data && data.error) ? data.error : 'Ошибка остановки', 'error');
             }
+            lastStatusSig = '';
             updateUI();
         })
         .catch(function() {
             btnToggle.disabled = false;
             showToast('Сервер недоступен', 'error');
+            lastStatusSig = '';
             updateUI();
         });
 }
@@ -254,11 +254,6 @@ function toggleVPN() {
 }
 
 function updateUI() {
-    if (connectionStatus) {
-        connectionStatus.textContent = isRunning ? 'Защищено' : 'Отключено';
-        connectionStatus.className = 'status-badge ' + (isRunning ? 'connected' : 'disconnected');
-    }
-
     if (statusDot && statusText) {
         if (isRunning) {
             statusDot.className = 'status-dot dot-green';
@@ -274,14 +269,12 @@ function updateUI() {
     if (!btnToggle.disabled) { if (btnCaption) btnCaption.textContent = ''; }
     if (isRunning) { btnToggle.classList.add('active'); } else { btnToggle.classList.remove('active'); }
     if (linkStatusSpan) {
-        var activeItem = linkHistoryCache.find(function(i) { return i.link === currentLink; });
+        var activeItem = findHistoryItemByLink(currentLink);
         var customName = activeItem ? activeItem.name : null;
         linkStatusSpan.textContent = hasLink ? formatLinkName(currentLink, customName) : 'Нет';
         linkStatusSpan.className = 'info-value' + (hasLink ? '' : ' off');
     }
 }
-
-var linkHistoryCache = [];
 
 function checkLinkStatus() {
     if (isCheckingStatus) return;
@@ -294,6 +287,29 @@ function checkLinkStatus() {
             if (!data || data.success === false) {
                 return;
             }
+
+            if (data.pendingAction) {
+                apiCall('/clear-action', 'POST');
+            }
+
+            var sig = JSON.stringify({
+                r: !!data.running,
+                hl: !!data.hasLink,
+                l: data.link || '',
+                ip: data.ip || '',
+                a: data.autostart,
+                s: data.splitRu,
+                h: data.history || [],
+                uiR: isRunning,
+                cur: currentLink,
+                dis: !!btnToggle.disabled,
+                uiA: autostartToggle ? !!autostartToggle.checked : false,
+                uiS: splitRuToggle ? !!splitRuToggle.checked : false,
+                pA: isAutostartProcessing,
+                pS: isSplitProcessing
+            });
+            if (sig === lastStatusSig) return;
+            lastStatusSig = sig;
 
             if (data.hasLink) { hasLink = true; if (data.link) currentLink = data.link; }
             else { hasLink = false; currentLink = ''; }
@@ -334,10 +350,6 @@ function checkLinkStatus() {
                 }
             }
 
-            if (data.pendingAction) {
-                apiCall('/clear-action', 'POST');
-            }
-
             if (!btnToggle.disabled && data.running !== isRunning) {
                 isRunning = data.running;
             }
@@ -349,12 +361,7 @@ function checkLinkStatus() {
                 if (qrContainer) {
                     var qrBox = document.getElementById('qrcode-box');
                     if (qrBox && lastDrawnIp !== data.ip) {
-                        qrBox.innerHTML = '';
-                        new QRCode(qrBox, {
-                            text: localUrl, width: 110, height: 110,
-                            colorDark: '#000000', colorLight: '#ffffff',
-                            correctLevel: QRCode.CorrectLevel.L
-                        });
+                        qrBox.innerHTML = (typeof makeQrSvg === 'function') ? makeQrSvg(localUrl) : '';
                         lastDrawnIp = data.ip;
                     }
                     qrContainer.style.display = 'block';
@@ -469,6 +476,7 @@ if (serverItems) {
                                 if (data && data.success) {
                                     showToast('Сервер выбран! Нажмите еще раз для запуска.', 'success');
                                     currentLink = clickedLink;
+                                    lastStatusSig = '';
                                     checkLinkStatus();
                                 } else {
                                     showToast('Не удалось выбрать сервер', 'error');
@@ -498,7 +506,7 @@ if (btnClear) {
         if (btnToggle.disabled) return;
         if (isRunning) { showToast('Остановите VPN перед очисткой', 'error'); return; }
         apiCall('/clear-history', 'POST')
-            .then(function() { showToast('История очищена', 'info'); checkLinkStatus(); })
+            .then(function() { showToast('История очищена', 'info'); lastStatusSig = ''; checkLinkStatus(); })
             .catch(function() { showToast('Сервер недоступен', 'error'); });
     });
     btnClear.addEventListener('keydown', function(e) {
@@ -526,11 +534,13 @@ if (autostartToggle) {
                     autostartToggle.checked = !isEnabled;
                     showToast((data && data.error) ? data.error : 'Ошибка применения Root-прав', 'error');
                 }
+                lastStatusSig = '';
             })
             .catch(function() {
                 isAutostartProcessing = false;
                 autostartToggle.checked = !isEnabled;
                 showToast('Ошибка связи с сервером', 'error');
+                lastStatusSig = '';
             });
     }
 
@@ -581,11 +591,13 @@ if (splitRuToggle) {
                     splitRuToggle.checked = !isEnabled;
                     showToast((data && data.error) ? data.error : 'Ошибка переключения', 'error');
                 }
+                lastStatusSig = '';
             })
             .catch(function() {
                 isSplitProcessing = false;
                 splitRuToggle.checked = !isEnabled;
                 showToast('Ошибка связи с сервером', 'error');
+                lastStatusSig = '';
             });
     }
 

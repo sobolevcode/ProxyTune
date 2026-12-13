@@ -4,7 +4,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>ProxyTune</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/index.css">
 </head>
 
@@ -15,7 +14,7 @@
     <div class="header">
         <div class="logo">
             Proxy<span>Tune</span>
-            <span class="version">v2.5.2</span>
+            <span class="version">v2.5.3</span>
             <span class="feature-badge">Поддержка Amnezia WG, подписок и JSON</span>
         </div>
 
@@ -58,7 +57,7 @@
                 <p>
                      Поддерживает: <b>AmneziaWG (AWG), VLESS, VMess, Trojan, Shadowsocks, SOCKS5 (включая LAN)</b>, а также работу с подписками и <b>.json</b> конфигурациями.
                 </p>
-    
+
                 <p style="margin-top: 12px; color: #3dd9b8; font-weight: 500; font-size: 15px;">
                      🔍 Узнать домены нужных приложений для работы мимо VPN (РФ-сервисы) можно с помощью <b>ProxyTune Domain Sniffer</b>.
                 </p>
@@ -82,20 +81,20 @@
                         <span id="linkStatus" class="info-value off">Нет</span>
                     </div>
                 </div>
-                
+
                 <div class="qr-wrapper" id="qr-container" style="display: none;">
                     <span class="info-label" style="text-align: center; margin-bottom: 8px; display: block;">ТЕЛЕФОН</span>
                     <div id="qrcode-box" style="background: #ffffff; padding: 6px; border-radius: 8px;"></div>
                 </div>
             </div>
-            
+
             <div class="card promo promo-unified" id="dynamicPromoUnified" style="display: none;">
-                
+
                 <!-- Секция 1: Информация -->
                 <div id="promoSection1" style="display: none;">
                     <div class="promo-label" id="promoLabel">ИНФОРМАЦИЯ</div>
                     <div class="promo-text" id="promoText"></div>
-                    <img id="promoImage" src="" class="promo-image" alt="Promo" style="display: none;">
+                    <img id="promoImage" class="promo-image" alt="Promo" style="display: none;">
                 </div>
 
                 <!-- Секция 2: Донат -->
@@ -103,7 +102,7 @@
                     <div class="promo-label" id="promoLabel2">ДОНАТ И СОЦСЕТИ</div>
                     <div class="promo-text" id="promoText2"></div>
                     <div class="promo2-img-container">
-                        <img id="promoImage2" src="" class="promo-image promo2-img" alt="" style="display: none;">
+                        <img id="promoImage2" class="promo-image promo2-img" alt="" style="display: none;">
                     </div>
                 </div>
 
@@ -324,7 +323,7 @@
 </div>
 
 <script src="webOSTV.js"></script>
-<script src="js/qrcode.min.js"></script>
+<script src="js/qr-svg.js"></script>
 <script src="js/app.js"></script>
 
 <script>
@@ -642,6 +641,7 @@ function applyRemoteConfig(config) {
             promoImg.src = config.promo_image;
             promoImg.style.display = 'block';
         } else {
+            promoImg.removeAttribute('src');
             promoImg.style.display = 'none';
         }
     } else if (sec1) {
@@ -658,6 +658,7 @@ function applyRemoteConfig(config) {
             promoImg2.src = config.promo2_image;
             promoImg2.style.display = 'block';
         } else {
+            promoImg2.removeAttribute('src');
             promoImg2.style.display = 'none';
         }
     } else if (sec2) {
@@ -669,18 +670,44 @@ function applyRemoteConfig(config) {
     }
 }
 
+function fetchWithTimeout(url, ms) {
+    if (typeof AbortController !== 'undefined') {
+        var controller = new AbortController();
+        var timer = setTimeout(function() { controller.abort(); }, ms);
+        return fetch(url, { signal: controller.signal }).then(function(res) {
+            clearTimeout(timer);
+            return res;
+        }, function(err) {
+            clearTimeout(timer);
+            throw err;
+        });
+    }
+    return new Promise(function(resolve, reject) {
+        var done = false;
+        var timer = setTimeout(function() {
+            if (!done) { done = true; reject(new Error('Timeout')); }
+        }, ms);
+        fetch(url).then(function(res) {
+            if (!done) { done = true; clearTimeout(timer); resolve(res); }
+        }, function(err) {
+            if (!done) { done = true; clearTimeout(timer); reject(err); }
+        });
+    });
+}
+
 function fetchRemoteConfig() {
     var primaryUrl = 'https://raw.githubusercontent.com/sobolevcode/proxytune-promo/refs/heads/main/promo.json';
     var mirrorUrl = 'https://gitverse.ru/api/repos/SobolevCode/proxytune-promo/raw/branch/master/promo.json';
+    var ts = '?t=' + new Date().getTime();
 
-    fetch(primaryUrl + '?t=' + new Date().getTime())
+    fetchWithTimeout(primaryUrl + ts, 4000)
         .then(function(res) {
             if (!res.ok) throw new Error('GitHub недоступен');
             return res.json();
         })
         .catch(function() {
             console.log('GitHub не отвечает, переключаемся на Gitverse зеркало...');
-            return fetch(mirrorUrl + '?t=' + new Date().getTime())
+            return fetchWithTimeout(mirrorUrl + ts, 4000)
                 .then(function(resMirror) {
                     if (!resMirror.ok) throw new Error('Gitverse недоступен');
                     return resMirror.json();
