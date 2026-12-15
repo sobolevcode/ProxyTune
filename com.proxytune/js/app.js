@@ -8,7 +8,9 @@ var linkStatusSpan = document.getElementById('linkStatus');
 var toastEl = document.getElementById('toast');
 var serverItems = document.querySelectorAll('.server-item');
 var tvSlotCounter = document.getElementById('tvSlotCounter');
-var btnClear = document.querySelector('.clear-history');
+var serverActionsRow = document.getElementById('serverActionsRow');
+var btnClear = document.getElementById('btnClearHistory') || document.querySelector('.clear-history');
+var btnRefreshSubs = document.getElementById('btnRefreshSubs');
 
 var statusDot = document.getElementById('status-dot');
 var statusText = document.getElementById('status-text');
@@ -30,9 +32,92 @@ var lastDrawnIp = '';
 var lastStatusSig = '';
 
 var isCheckingStatus = false;
+var isRefreshingSubs = false;
+var slotSubsCount = 0;
 
 var visibleServerCount = 0;
 var linkHistoryCache = [];
+
+function ptFetch(url, options) {
+    options = options || {};
+    var method = options.method || 'GET';
+    var headers = options.headers || null;
+    var body = (typeof options.body !== 'undefined') ? options.body : null;
+    var timeoutMs = options.timeout || 0;
+
+    if (typeof fetch === 'function') {
+        var fetchOpts = { method: method };
+        if (headers) fetchOpts.headers = headers;
+        if (body !== null) fetchOpts.body = body;
+
+        if (timeoutMs > 0) {
+            if (typeof AbortController !== 'undefined') {
+                var controller = new AbortController();
+                fetchOpts.signal = controller.signal;
+                var abortTimer = setTimeout(function() { controller.abort(); }, timeoutMs);
+                return fetch(url, fetchOpts).then(function(res) {
+                    clearTimeout(abortTimer);
+                    return res;
+                }, function(err) {
+                    clearTimeout(abortTimer);
+                    throw err;
+                });
+            }
+            return new Promise(function(resolve, reject) {
+                var done = false;
+                var t = setTimeout(function() {
+                    if (!done) { done = true; reject(new Error('Timeout')); }
+                }, timeoutMs);
+                fetch(url, fetchOpts).then(function(res) {
+                    if (!done) { done = true; clearTimeout(t); resolve(res); }
+                }, function(err) {
+                    if (!done) { done = true; clearTimeout(t); reject(err); }
+                });
+            });
+        }
+        return fetch(url, fetchOpts);
+    }
+
+    return new Promise(function(resolve, reject) {
+        var xhr = new XMLHttpRequest();
+        xhr.open(method, url, true);
+        if (timeoutMs > 0) xhr.timeout = timeoutMs;
+        if (headers) {
+            for (var key in headers) {
+                if (Object.prototype.hasOwnProperty.call(headers, key)) {
+                    xhr.setRequestHeader(key, headers[key]);
+                }
+            }
+        }
+        xhr.onload = function() {
+            if (xhr.status === 0) {
+                reject(new Error('Network error'));
+                return;
+            }
+            var text = xhr.responseText || '';
+            resolve({
+                ok: xhr.status >= 200 && xhr.status < 300,
+                status: xhr.status,
+                text: function() { return Promise.resolve(text); },
+                json: function() {
+                    return new Promise(function(resJson, rejJson) {
+                        try { resJson(JSON.parse(text)); }
+                        catch (e) { rejJson(e); }
+                    });
+                }
+            });
+        };
+        xhr.onerror = function() { reject(new Error('Network error')); };
+        xhr.ontimeout = function() { reject(new Error('Timeout')); };
+        xhr.onabort = function() { reject(new Error('Aborted')); };
+        try {
+            xhr.send(body);
+        } catch (sendErr) {
+            reject(sendErr);
+        }
+    });
+}
+window.ptFetch = ptFetch;
 
 window.lunaBridges = [];
 function createLunaBridge() {
@@ -48,7 +133,7 @@ function createLunaBridge() {
 function wakeUpService() {
     return new Promise(function(resolve) {
         if (serviceStarted) return resolve();
-        fetch(API_URL + '/status')
+        ptFetch(API_URL + '/status', { timeout: 3000 })
             .then(function() { serviceStarted = true; resolve(); })
             .catch(function() {
                 var bridge = createLunaBridge();
@@ -75,7 +160,7 @@ function apiCall(endpoint, method, body) {
                 options.headers = { 'Content-Type': 'application/json' };
                 options.body = JSON.stringify(body);
             }
-            fetch(API_URL + endpoint, options)
+            ptFetch(API_URL + endpoint, options)
                 .then(function(res) { return res.json(); })
                 .then(function(data) { resolve(data); })
                 .catch(function(e) { reject(e); });
@@ -191,7 +276,16 @@ function findHistoryItemByLink(link) {
     return null;
 }
 
+function isActionsRowVisible() {
+    return !!(serverActionsRow && serverActionsRow.style.display !== 'none');
+}
+
+function isRefreshBtnVisible() {
+    return !!(isActionsRowVisible() && btnRefreshSubs && btnRefreshSubs.style.display !== 'none');
+}
+
 function startVPN() {
+    if (isRefreshingSubs) { showToast('Дождитесь завершения обновления подписок', 'info'); return; }
     if (!currentLink) { showToast('Отправьте ссылку с телефона', 'error'); return; }
 
     if (btnCaption) btnCaption.textContent = 'Запуск...';
@@ -292,6 +386,8 @@ function checkLinkStatus() {
                 apiCall('/clear-action', 'POST');
             }
 
+            var incomingSlotSubs = Number(data.slotSubsCount) || 0;
+
             var sig = JSON.stringify({
                 r: !!data.running,
                 hl: !!data.hasLink,
@@ -300,16 +396,20 @@ function checkLinkStatus() {
                 a: data.autostart,
                 s: data.splitRu,
                 h: data.history || [],
+                ssc: incomingSlotSubs,
                 uiR: isRunning,
                 cur: currentLink,
                 dis: !!btnToggle.disabled,
                 uiA: autostartToggle ? !!autostartToggle.checked : false,
                 uiS: splitRuToggle ? !!splitRuToggle.checked : false,
                 pA: isAutostartProcessing,
-                pS: isSplitProcessing
+                pS: isSplitProcessing,
+                pSub: isRefreshingSubs
             });
             if (sig === lastStatusSig) return;
             lastStatusSig = sig;
+
+            slotSubsCount = incomingSlotSubs;
 
             if (data.hasLink) { hasLink = true; if (data.link) currentLink = data.link; }
             else { hasLink = false; currentLink = ''; }
@@ -413,18 +513,32 @@ function checkLinkStatus() {
                     }
                 }
 
-                if (btnClear) {
+                if (serverActionsRow) {
+                    serverActionsRow.style.display = hasAnyLink ? 'flex' : 'none';
+                } else if (btnClear) {
                     btnClear.style.display = hasAnyLink ? '' : 'none';
                 }
 
-                // Если элемент с фокусом скрылся (например, удалили сервер) — возвращаем фокус на кнопку VPN
+                if (btnRefreshSubs) {
+                    btnRefreshSubs.style.display = (hasAnyLink && slotSubsCount > 0) ? '' : 'none';
+                    if (!isRefreshingSubs) {
+                        btnRefreshSubs.classList.remove('is-busy');
+                        btnRefreshSubs.textContent = 'Обновить подписки';
+                    }
+                }
+
+                // Если элемент с фокусом скрылся (например, удалили сервер или подписку) — возвращаем фокус на кнопку VPN
                 var activeEl = document.activeElement;
-                if (
-                    activeEl &&
-                    activeEl !== document.body &&
-                    (activeEl.style.display === 'none' || activeEl.disabled)
-                ) {
-                    if (btnToggle && !btnToggle.disabled) btnToggle.focus();
+                var activeHidden = false;
+                if (activeEl && activeEl !== document.body) {
+                    if (activeEl.style.display === 'none' || activeEl.disabled) {
+                        activeHidden = true;
+                    } else if ((activeEl === btnClear || activeEl === btnRefreshSubs) && !isActionsRowVisible()) {
+                        activeHidden = true;
+                    }
+                }
+                if (activeHidden && btnToggle && !btnToggle.disabled) {
+                    btnToggle.focus();
                 }
             }
             updateUI();
@@ -440,7 +554,7 @@ if (serverItems) {
             var item = serverItems[index]; if (!item) return; item.tabIndex = 0;
 
             item.addEventListener('click', function() {
-                if (btnToggle.disabled) return;
+                if (btnToggle.disabled || isRefreshingSubs) return;
 
                 var clickedLink = item.dataset.link;
                 if (!clickedLink) return;
@@ -503,7 +617,7 @@ if (serverItems) {
 if (btnClear) {
     btnClear.tabIndex = 0;
     btnClear.addEventListener('click', function() {
-        if (btnToggle.disabled) return;
+        if (btnToggle.disabled || isRefreshingSubs) return;
         if (isRunning) { showToast('Остановите VPN перед очисткой', 'error'); return; }
         apiCall('/clear-history', 'POST')
             .then(function() { showToast('История очищена', 'info'); lastStatusSig = ''; checkLinkStatus(); })
@@ -518,10 +632,66 @@ if (btnClear) {
     });
 }
 
+if (btnRefreshSubs) {
+    btnRefreshSubs.tabIndex = 0;
+    btnRefreshSubs.addEventListener('click', function() {
+        if (btnToggle.disabled || isRefreshingSubs) return;
+        if (isRunning) {
+            showToast('Остановите VPN перед обновлением подписок', 'error');
+            return;
+        }
+        if (slotSubsCount <= 0) {
+            showToast('В слотах нет серверов из подписок', 'info');
+            return;
+        }
+
+        isRefreshingSubs = true;
+        btnRefreshSubs.classList.add('is-busy');
+        btnRefreshSubs.textContent = 'Обновление...';
+        lastStatusSig = '';
+
+        apiCall('/subs/refresh-slots', 'POST')
+            .then(function(data) {
+                isRefreshingSubs = false;
+                btnRefreshSubs.classList.remove('is-busy');
+                btnRefreshSubs.textContent = 'Обновить подписки';
+
+                if (data && data.success) {
+                    var failSuffix = (data.failedSubs > 0) ? (' (ошибок: ' + data.failedSubs + ')') : '';
+                    if (data.updatedSlots > 0) {
+                        showToast('Обновлено подписок: ' + data.refreshedSubs + ' • серверов: ' + data.updatedSlots + failSuffix, 'success');
+                    } else if (data.refreshedSubs > 0) {
+                        showToast('Подписки проверены (' + data.refreshedSubs + '), изменений нет' + failSuffix, 'info');
+                    } else {
+                        showToast(data.message || 'В слотах нет серверов из подписок', 'info');
+                    }
+                } else {
+                    showToast((data && data.error) ? data.error : 'Не удалось обновить подписки', 'error');
+                }
+                lastStatusSig = '';
+                checkLinkStatus();
+            })
+            .catch(function() {
+                isRefreshingSubs = false;
+                btnRefreshSubs.classList.remove('is-busy');
+                btnRefreshSubs.textContent = 'Обновить подписки';
+                showToast('Сервер недоступен', 'error');
+                lastStatusSig = '';
+            });
+    });
+    btnRefreshSubs.addEventListener('keydown', function(e) {
+        if (e.keyCode === 13 || e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+            btnRefreshSubs.click();
+        }
+    });
+}
+
 if (autostartToggle) {
     autostartToggle.tabIndex = 0;
 
-    function processToggleAction(isEnabled) {
+    var processToggleAction = function(isEnabled) {
         if (isAutostartProcessing) return;
         isAutostartProcessing = true;
 
@@ -542,7 +712,7 @@ if (autostartToggle) {
                 showToast('Ошибка связи с сервером', 'error');
                 lastStatusSig = '';
             });
-    }
+    };
 
     autostartToggle.addEventListener('change', function(e) {
         if (isAutostartProcessing) {
@@ -569,7 +739,7 @@ if (autostartToggle) {
 if (splitRuToggle) {
     splitRuToggle.tabIndex = 0;
 
-    function processSplitToggle(isEnabled) {
+    var processSplitToggle = function(isEnabled) {
         if (isSplitProcessing) return;
         isSplitProcessing = true;
 
@@ -599,7 +769,7 @@ if (splitRuToggle) {
                 showToast('Ошибка связи с сервером', 'error');
                 lastStatusSig = '';
             });
-    }
+    };
 
     splitRuToggle.addEventListener('change', function(e) {
         if (isSplitProcessing) {
@@ -623,7 +793,7 @@ if (splitRuToggle) {
     });
 }
 
-// 2D-навигация с пульта по сетке 2×8 и кнопке «Очистить всю историю»
+// 2D-навигация с пульта по сетке 2×8 и нижней панели кнопок
 document.addEventListener('keydown', function(e) {
     if (window.isDiagOpen) return;
     var welcomeModal = document.getElementById('tvWelcomeModal');
@@ -671,19 +841,46 @@ document.addEventListener('keydown', function(e) {
                 serverItems[idx + 2].focus();
             } else if (idx % 2 === 1 && idx + 1 < visibleServerCount && serverItems[idx + 1]) {
                 serverItems[idx + 1].focus();
-            } else if (btnClear && btnClear.style.display !== 'none') {
-                btnClear.focus();
+            } else if (isActionsRowVisible()) {
+                if (idx % 2 === 1 && isRefreshBtnVisible()) {
+                    btnRefreshSubs.focus();
+                } else if (btnClear) {
+                    btnClear.focus();
+                }
             }
             return;
         }
         return;
     }
 
-    // На кнопке «Очистить всю историю»
+    // На кнопке «Очистить историю»
     if (active === btnClear) {
         e.preventDefault();
-        if (isUp && visibleServerCount > 0 && serverItems[visibleServerCount - 1]) {
-            serverItems[visibleServerCount - 1].focus();
+        if (isRight && isRefreshBtnVisible()) {
+            btnRefreshSubs.focus();
+        } else if (isUp && visibleServerCount > 0) {
+            var lastRowLeft = (visibleServerCount % 2 === 0) ? (visibleServerCount - 2) : (visibleServerCount - 1);
+            if (lastRowLeft >= 0 && serverItems[lastRowLeft]) {
+                serverItems[lastRowLeft].focus();
+            } else if (serverItems[visibleServerCount - 1]) {
+                serverItems[visibleServerCount - 1].focus();
+            }
+        }
+        return;
+    }
+
+    // На кнопке «Обновить подписки»
+    if (active === btnRefreshSubs) {
+        e.preventDefault();
+        if (isLeft && btnClear) {
+            btnClear.focus();
+        } else if (isUp && visibleServerCount > 0) {
+            var lastRowRight = (visibleServerCount % 2 === 0) ? (visibleServerCount - 1) : (visibleServerCount - 2);
+            if (lastRowRight >= 0 && serverItems[lastRowRight]) {
+                serverItems[lastRowRight].focus();
+            } else if (serverItems[visibleServerCount - 1]) {
+                serverItems[visibleServerCount - 1].focus();
+            }
         }
         return;
     }

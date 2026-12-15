@@ -6,6 +6,8 @@ var parsers = require('./parsers');
 var xrayConfig = require('./xray_config');
 
 function createVpnScripts(ctx) {
+    var RPFILTER_BACKUP_FILE = ctx.RPFILTER_BACKUP_FILE || (ctx.RUNTIME_PATH + '/rpfilter-before');
+
     // === ЗАПАСНАЯ КОМАНДА ЧИСТОЙ ОСТАНОВКИ ===
     function buildStopCommand(withLog) {
         var cmds = [];
@@ -22,6 +24,7 @@ function createVpnScripts(ctx) {
         cmds.push('iptables -t nat -D POSTROUTING -o tun0 -j MASQUERADE 2>/dev/null');
         cmds.push('iptables -t nat -D POSTROUTING -o awg0 -j MASQUERADE 2>/dev/null');
         cmds.push('if [ -f ' + ctx.IPV6_BACKUP_FILE + ' ]; then while read key val; do if [ -n "$key" ] && [ -n "$val" ]; then sysctl -w "$key=$val" >/dev/null 2>&1; fi; done < ' + ctx.IPV6_BACKUP_FILE + '; rm -f ' + ctx.IPV6_BACKUP_FILE + '; fi');
+        cmds.push('if [ -f ' + RPFILTER_BACKUP_FILE + ' ]; then while read key val; do if [ -n "$key" ] && [ -n "$val" ]; then sysctl -w "$key=$val" >/dev/null 2>&1; fi; done < ' + RPFILTER_BACKUP_FILE + '; rm -f ' + RPFILTER_BACKUP_FILE + '; fi');
         cmds.push('ER=$(cat ' + ctx.ENDPOINT_ROUTE_FILE + ' 2>/dev/null); if [ -n "$ER" ]; then ip route del $ER 2>/dev/null; fi');
         cmds.push('rm -f ' + ctx.RUN_FLAG + ' ' + ctx.PID_FILE + ' ' + ctx.WATCHDOG_PID_FILE + ' ' + ctx.ENDPOINT_ROUTE_FILE + ' ' + ctx.DIE_FLAG);
         if (withLog) {
@@ -50,6 +53,12 @@ function createVpnScripts(ctx) {
             '      if [ -n "$key" ] && [ -n "$val" ]; then sysctl -w "$key=$val" >/dev/null 2>&1; fi',
             '    done < ' + ctx.IPV6_BACKUP_FILE,
             '    rm -f ' + ctx.IPV6_BACKUP_FILE,
+            '  fi',
+            '  if [ -f ' + RPFILTER_BACKUP_FILE + ' ]; then',
+            '    while read key val; do',
+            '      if [ -n "$key" ] && [ -n "$val" ]; then sysctl -w "$key=$val" >/dev/null 2>&1; fi',
+            '    done < ' + RPFILTER_BACKUP_FILE,
+            '    rm -f ' + RPFILTER_BACKUP_FILE,
             '  fi',
             '  ER=$(cat ' + ctx.ENDPOINT_ROUTE_FILE + ' 2>/dev/null)',
             '  if [ -n "$ER" ]; then ip route del $ER 2>/dev/null; fi',
@@ -133,6 +142,13 @@ function createVpnScripts(ctx) {
                 startCmds.push('iptables -t nat -D POSTROUTING -o awg0 -j MASQUERADE 2>/dev/null || true');
                 startCmds.push('rm -f ' + ctx.DIE_FLAG + ' ' + ctx.RUN_FLAG + ' ' + ctx.PID_FILE + ' ' + ctx.WATCHDOG_PID_FILE + ' ' + ctx.RUNTIME_PATH + '/xray.log');
 
+                // Подготовка драйвера и узла /dev/net/tun (актуально для webOS 3.4 - 4.x)
+                startCmds.push('modprobe tun 2>/dev/null || true');
+                startCmds.push('mkdir -p /dev/net 2>/dev/null || true');
+                startCmds.push('[ -c /dev/net/tun ] || mknod /dev/net/tun c 10 200 2>/dev/null || true');
+                startCmds.push('chmod 666 /dev/net/tun 2>/dev/null || true');
+                startCmds.push('if [ -r /proc/misc ] && ! grep -q "tun" /proc/misc 2>/dev/null; then echo \'[ERROR] Ядро ТВ не поддерживает драйвер TUN (/dev/net/tun)\' >> ' + ctx.START_LOG + '; exit 1; fi');
+
                 startCmds.push('echo \'[INFO] Proxy Host: ' + serverHostname + '\' >> ' + ctx.START_LOG);
                 startCmds.push('echo \'[INFO] Resolved IP: ' + resolvedIp + '\' >> ' + ctx.START_LOG);
 
@@ -197,6 +213,11 @@ function createVpnScripts(ctx) {
                     fs.writeFileSync(ctx.CONFIG_PATH, JSON.stringify(xrayConfig.generateXrayConfig(outbound, true, splitDomains), null, 2));
                     startCmds.push('echo \'[INFO] РФ-сервисы напрямую: ' + (splitDomains.length > 0 ? ('ВКЛ (' + splitDomains.length + ' правил)') : 'ВЫКЛ') + '\' >> ' + ctx.START_LOG);
                     startCmds.push('case "$IFACE" in \'\'|*[!a-zA-Z0-9_.:-]*) echo \'[ERROR] Не удалось определить сетевой интерфейс (IFACE)\' >> ' + ctx.START_LOG + '; exit 1;; esac');
+                    startCmds.push('if [ ! -f ' + RPFILTER_BACKUP_FILE + ' ]; then for key in net.ipv4.conf.all.rp_filter net.ipv4.conf.default.rp_filter net.ipv4.conf.$IFACE.rp_filter; do VAL=$(sysctl -n $key 2>/dev/null); if [ -n "$VAL" ]; then echo "$key $VAL"; fi; done > ' + RPFILTER_BACKUP_FILE + '; fi');
+                    startCmds.push('sysctl -w net.ipv4.conf.all.rp_filter=0 >/dev/null 2>&1 || true');
+                    startCmds.push('sysctl -w net.ipv4.conf.default.rp_filter=0 >/dev/null 2>&1 || true');
+                    startCmds.push('sysctl -w net.ipv4.conf.$IFACE.rp_filter=0 >/dev/null 2>&1 || true');
+                    startCmds.push('echo \'[OK] Отключен rp_filter для direct-маршрутизации (uplink: \'$IFACE\')\' >> ' + ctx.START_LOG);
                     startCmds.push('sed "s/__PROXYTUNE_UPLINK__/$IFACE/g" ' + ctx.CONFIG_PATH + ' > ' + ctx.RUNTIME_CONFIG_PATH);
                     startCmds.push('chmod 600 ' + ctx.RUNTIME_CONFIG_PATH + ' 2>/dev/null || true');
                     startCmds.push('chmod 755 ' + ctx.BIN_XRAY);

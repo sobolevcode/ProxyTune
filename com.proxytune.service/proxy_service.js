@@ -101,6 +101,7 @@ var linkHistory = [];
 var savedSubs = [];
 var pendingAction = '';
 var isBusy = false;
+var isRefreshingSubs = false;
 var deviceHwid = '';
 
 function shellQuote(s) {
@@ -132,6 +133,19 @@ function findSubIndexByUrl(u) {
         if (savedSubs[i].url === u) return i;
     }
     return -1;
+}
+
+function getSlotSubIds() {
+    var ids = [];
+    for (var i = 0; i < linkHistory.length; i++) {
+        var entry = linkHistory[i];
+        if (entry && entry.subId && findSubIndexById(entry.subId) !== -1) {
+            if (ids.indexOf(entry.subId) === -1) {
+                ids.push(entry.subId);
+            }
+        }
+    }
+    return ids;
 }
 
 function deriveSubName(subUrl, list) {
@@ -193,6 +207,334 @@ function extractLinkName(linkStr, fallbackIndex) {
         catch (e) { return trimmed.substring(hashIdx + 1); }
     }
     return 'Сервер ' + (fallbackIndex || 1);
+}
+
+// === ОБЩИЙ ПАРСЕР И ЗАГРУЗЧИК ПОДПИСОК (ДЛЯ /parse-sub И /subs/refresh-slots) ===
+function extractLinksFromSubText(textResponse) {
+    try {
+        var text = String(textResponse || '').trim();
+        var validLinks = [];
+
+        if (!text) {
+            return { links: [], error: 'Пустой ответ' };
+        }
+
+        if (/^happ:\/\/crypt/i.test(text)) {
+            return { links: [], error: 'Зашифрованная подписка Happ (happ://crypt...) не поддерживается напрямую' };
+        }
+
+        if (text.indexOf('<') === 0 || text.toLowerCase().indexOf('<!doctype') === 0) {
+            var snippet = text.substring(0, 100).replace(/</g, '[').replace(/>/g, ']').replace(/\n/g, ' ');
+            return { links: [], error: 'Блокировка HTML: ' + snippet + '...' };
+        }
+
+        var isJsonProcessed = false;
+
+        if (text.indexOf('{') === 0 || text.indexOf('[') === 0) {
+            try {
+                var parsedJson = JSON.parse(text);
+                if (parsedJson.links && Array.isArray(parsedJson.links)) {
+                    for (var m = 0; m < parsedJson.links.length; m++) {
+                        var lStr = parsedJson.links[m];
+                        if (typeof lStr === 'string' && /(vless|vmess|trojan|ss|socks5h?|socks):\/\//i.test(lStr)) {
+                            var nL = extractLinkName(lStr, validLinks.length + 1);
+                            var existsL = false;
+                            for (var jl = 0; jl < validLinks.length; jl++) { if (validLinks[jl].link === lStr) { existsL = true; break; } }
+                            if (!existsL) validLinks.push({ name: nL, link: lStr });
+                            if (validLinks.length >= 1000) break;
+                        }
+                    }
+                    if (validLinks.length > 0) isJsonProcessed = true;
+                } else {
+                    var jsonArray = parsers.expandJsonProfiles(parsedJson);
+                    for (var k = 0; k < jsonArray.length; k++) {
+                        var serializedProfile = parsers.serializeJsonProfile(jsonArray[k]);
+                        if (serializedProfile) {
+                            var nameJson = jsonArray[k].remarks || parsers.extractJsonName(serializedProfile);
+                            var existsJ = false;
+                            for (var jj = 0; jj < validLinks.length; jj++) { if (validLinks[jj].link === serializedProfile) { existsJ = true; break; } }
+                            if (!existsJ) validLinks.push({ name: nameJson, link: serializedProfile });
+                            if (validLinks.length >= 1000) break;
+                        }
+                    }
+                    if (validLinks.length > 0) isJsonProcessed = true;
+                }
+            } catch (jsonErr) {}
+        }
+
+        if (!isJsonProcessed && validLinks.length === 0) {
+            var decoded = text;
+
+            if (text.indexOf('://') === -1 && text.indexOf('{') === -1 && text.indexOf('[Interface]') === -1) {
+                var tempDecoded = parsers.decodeBase64(text);
+                if (tempDecoded) decoded = tempDecoded;
+            }
+
+            var regex = /(vless|vmess|trojan|ss|socks5h?|socks):\/\/[^\r\n"'<>]+/gi;
+            var matches = decoded.match(regex);
+            if (!matches) matches = text.match(regex);
+
+            if (matches) {
+                for (var mi = 0; mi < matches.length; mi++) {
+                    var line = matches[mi].trim();
+                    var name = extractLinkName(line, validLinks.length + 1);
+                    var exists = false;
+                    for (var mj = 0; mj < validLinks.length; mj++) { if (validLinks[mj].link === line) { exists = true; break; } }
+                    if (!exists) validLinks.push({ name: name, link: line });
+                    if (validLinks.length >= 1000) break;
+                }
+            } else if (text.indexOf('[Interface]') !== -1 && text.indexOf('[Peer]') !== -1) {
+                var existsAWG = false;
+                for (var w = 0; w < validLinks.length; w++) { if (validLinks[w].link === text) { existsAWG = true; break; } }
+                if (!existsAWG) validLinks.push({ name: 'AmneziaWG Сервер', link: text });
+            }
+        }
+
+        if (validLinks.length > 0) {
+            return { links: validLinks, error: null };
+        }
+
+        var snippet2 = text.substring(0, 80);
+        return { links: [], error: 'Серверы не найдены. Сниппет: ' + snippet2 };
+    } catch (e) {
+        return { links: [], error: 'Ошибка обработки: ' + e.message };
+    }
+}
+
+function fetchSubUrlLinks(subUrl, doneCb) {
+    var fetchCurl = function(targetUrl, cb) {
+        execFile(
+            MODERN_CURL,
+            [
+                '-s', '-L', '-k',
+                '--connect-timeout', '5',
+                '--max-time', '15',
+                '-A', SUB_USER_AGENT,
+                '-H', 'X-HWID: ' + deviceHwid,
+                '-H', 'X-Device-OS: ' + SUB_DEVICE_OS,
+                '-H', 'X-Ver-OS: ' + SUB_VER_OS,
+                '-H', 'X-Device-Model: ' + SUB_DEVICE_MODEL,
+                targetUrl
+            ],
+            { timeout: 20000, maxBuffer: 5242880 },
+            function(error, stdout, stderr) {
+                if (error) return cb((stderr || error.message).trim());
+                if (!stdout) return cb('Пустой ответ');
+                cb(null, stdout);
+            }
+        );
+    };
+
+    var fetchNative = function(currentUrl, redirectCount, cb, cookies) {
+        if (redirectCount > 8) return cb('Цикл перенаправлений.');
+
+        var finished = false;
+        var safeCb = function(err, result) {
+            if (finished) return;
+            finished = true;
+            cb(err, result);
+        };
+
+        var parsedUrl = urlModule.parse(currentUrl);
+        var client = parsedUrl.protocol === 'https:' ? https : http;
+
+        var reqHeaders = {
+            'User-Agent': SUB_USER_AGENT,
+            'Accept': 'application/json, text/plain, */*',
+            'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+            'Accept-Encoding': 'gzip, deflate',
+            'X-HWID': deviceHwid,
+            'X-Device-OS': SUB_DEVICE_OS,
+            'X-Ver-OS': SUB_VER_OS,
+            'X-Device-Model': SUB_DEVICE_MODEL,
+            'Host': parsedUrl.host
+        };
+
+        if (cookies) reqHeaders['Cookie'] = cookies;
+
+        var options = {
+            hostname: parsedUrl.hostname,
+            port: parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80),
+            path: parsedUrl.path,
+            method: 'GET',
+            headers: reqHeaders,
+            rejectUnauthorized: false,
+            servername: parsedUrl.hostname
+        };
+
+        var subReq = client.request(options, function(subRes) {
+            var newCookies = cookies || '';
+            if (subRes.headers['set-cookie']) {
+                var cList = subRes.headers['set-cookie'];
+                newCookies = Array.isArray(cList) ? cList.map(function(c) { return c.split(';')[0]; }).join('; ') : cList.split(';')[0];
+            }
+
+            if (subRes.statusCode >= 300 && subRes.statusCode < 400 && subRes.headers.location) {
+                var redirectUrl = parsers.unwrapDeeplink(subRes.headers.location);
+
+                if (/^happ:\/\/crypt/i.test(redirectUrl)) {
+                    subRes.resume();
+                    return safeCb('Зашифрованная подписка Happ (happ://crypt...) не поддерживается напрямую');
+                }
+
+                if (redirectUrl.indexOf('http://') !== 0 && redirectUrl.indexOf('https://') !== 0) {
+                    redirectUrl = urlModule.resolve(currentUrl, redirectUrl);
+                }
+                subRes.resume();
+                return fetchNative(redirectUrl, redirectCount + 1, safeCb, newCookies);
+            }
+
+            var stream = subRes;
+            if (subRes.headers['content-encoding'] === 'gzip') {
+                stream = subRes.pipe(zlib.createGunzip());
+            } else if (subRes.headers['content-encoding'] === 'deflate') {
+                stream = subRes.pipe(zlib.createInflate());
+            }
+
+            if (stream !== subRes) {
+                subRes.on('error', function(resErr) {
+                    safeCb('Ошибка потока HTTP: ' + resErr.message);
+                });
+            }
+
+            var subData = '';
+            var tooLarge = false;
+            stream.on('data', function(chunk) {
+                if (tooLarge) return;
+                subData += chunk;
+                if (subData.length > 1000000) {
+                    tooLarge = true;
+                    subReq.abort();
+                    safeCb('Ответ сервера слишком большой (>1MB)');
+                }
+            });
+
+            stream.on('error', function(streamErr) {
+                subReq.abort();
+                safeCb('Ошибка чтения ответа: ' + streamErr.message);
+            });
+
+            stream.on('end', function() {
+                if (tooLarge) return;
+                if (subRes.statusCode !== 200) return safeCb('Ошибка HTTP ' + subRes.statusCode);
+                safeCb(null, subData);
+            });
+        });
+
+        subReq.on('error', function(err) { safeCb('Сбой сети HTTP: ' + err.message); });
+        subReq.setTimeout(10000, function() { subReq.abort(); safeCb('Таймаут соединения'); });
+        subReq.end();
+    };
+
+    var fetchSubOnce = function(targetUrl, cb) {
+        fetchCurl(targetUrl, function(errCurl, textCurl) {
+            var isHtml = false;
+            if (textCurl) {
+                var cText = textCurl.trim().toLowerCase();
+                if (cText.indexOf('<') === 0 || cText.indexOf('<!doctype') === 0) isHtml = true;
+            }
+
+            if (errCurl || isHtml || !textCurl) {
+                fetchNative(targetUrl, 0, function(errNat, textNat) {
+                    if (errNat) {
+                        return cb('Обе попытки провалились!\nCURL: ' + (errCurl || 'Блок HTML') + '\nNATIVE: ' + errNat, null);
+                    }
+                    cb(null, textNat);
+                });
+                return;
+            }
+
+            cb(null, textCurl);
+        });
+    };
+
+    // Сначала пробуем чистый URL (HWID идёт в заголовке X-HWID), при неудаче — запасной заход с ?hwid=
+    fetchSubOnce(subUrl, function(err1, text1) {
+        var firstErr = err1;
+        if (!err1 && text1) {
+            var res1 = extractLinksFromSubText(text1);
+            if (res1.links.length > 0) {
+                return doneCb(null, res1.links);
+            }
+            firstErr = res1.error;
+        }
+
+        if (firstErr && firstErr.indexOf('happ://crypt') !== -1) {
+            return doneCb(firstErr, null);
+        }
+
+        if (subUrl.indexOf('hwid=') === -1) {
+            var hwidUrl = subUrl + (subUrl.indexOf('?') !== -1 ? '&' : '?') + 'hwid=' + encodeURIComponent(deviceHwid);
+            fetchSubOnce(hwidUrl, function(err2, text2) {
+                if (!err2 && text2) {
+                    var res2 = extractLinksFromSubText(text2);
+                    if (res2.links.length > 0) {
+                        return doneCb(null, res2.links);
+                    }
+                }
+                doneCb(firstErr || err2 || 'Серверы не найдены', null);
+            });
+            return;
+        }
+
+        doneCb(firstErr || 'Серверы не найдены', null);
+    });
+}
+
+function updateHistoryForSub(activeSubId, validLinks, strictSubId) {
+    var updatedCount = 0;
+
+    for (var ui = 0; ui < linkHistory.length; ui++) {
+        if (strictSubId) {
+            if (!activeSubId || linkHistory[ui].subId !== activeSubId) {
+                continue;
+            }
+        } else {
+            if (activeSubId && linkHistory[ui].subId && linkHistory[ui].subId !== activeSubId) {
+                continue;
+            }
+        }
+
+        var oldUrl = linkHistory[ui].link;
+        var oldName = '';
+
+        if (oldUrl && oldUrl.trim().indexOf('{') === 0) {
+            oldName = parsers.extractJsonName(oldUrl);
+        } else if (oldUrl && oldUrl.toLowerCase().indexOf('vmess://') === 0) {
+            oldName = parsers.extractVmessName(oldUrl);
+        } else if (oldUrl && /^(socks5h?|socks):\/\//i.test(oldUrl.trim())) {
+            oldName = parsers.extractSocksName(oldUrl);
+        } else if (oldUrl) {
+            var lastHash = oldUrl.lastIndexOf('#');
+            if (lastHash !== -1) {
+                try { oldName = decodeURIComponent(oldUrl.substring(lastHash + 1)); }
+                catch (e) { oldName = oldUrl.substring(lastHash + 1); }
+            }
+        }
+
+        if (!oldName) continue;
+
+        for (var vi = 0; vi < validLinks.length; vi++) {
+            if (validLinks[vi].name === oldName) {
+                if (oldUrl !== validLinks[vi].link) {
+                    linkHistory[ui].link = validLinks[vi].link;
+                    updatedCount++;
+
+                    if (currentLink === oldUrl) {
+                        currentLink = validLinks[vi].link;
+                        try { fs.writeFileSync(LINK_FILE, currentLink); } catch (e) {}
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    if (updatedCount > 0) {
+        try { fs.writeFileSync(HISTORY_FILE, JSON.stringify(linkHistory)); } catch (e) {}
+    }
+
+    return updatedCount;
 }
 
 // === ВЫПОЛНЕНИЕ ROOT-КОМАНД (напрямую при uid=0, через luna-send-pub на webOS 6..26) ===
@@ -575,6 +917,106 @@ function initAndListen() {
             return;
         }
 
+        // === ОБНОВЛЕНИЕ ТОЛЬКО ТЕХ ПОДПИСОК, ЧЬИ СЕРВЕРЫ ЕСТЬ В СЛОТАХ ТВ ===
+        if (req.method === 'POST' && req.url === '/subs/refresh-slots') {
+            if (fs.existsSync(RUN_FLAG)) {
+                return sendJson(res, 400, { success: false, error: 'Остановите VPN перед обновлением подписок' });
+            }
+            if (isBusy || isRefreshingSubs) {
+                return sendJson(res, 400, { success: false, error: 'Операция уже выполняется' });
+            }
+
+            var targetIds = getSlotSubIds();
+            if (targetIds.length === 0) {
+                return sendJson(res, 200, {
+                    success: true,
+                    totalSubs: 0,
+                    refreshedSubs: 0,
+                    failedSubs: 0,
+                    updatedSlots: 0,
+                    message: 'В слотах нет серверов из подписок'
+                });
+            }
+
+            isRefreshingSubs = true;
+            var cursor = 0;
+            var refreshedSubs = 0;
+            var failedSubs = 0;
+            var totalUpdatedSlots = 0;
+            var lastErrorText = '';
+
+            var finishRefresh = function() {
+                isRefreshingSubs = false;
+                if (refreshedSubs === 0 && failedSubs > 0) {
+                    return sendJson(res, 400, {
+                        success: false,
+                        totalSubs: targetIds.length,
+                        refreshedSubs: 0,
+                        failedSubs: failedSubs,
+                        updatedSlots: 0,
+                        error: lastErrorText || 'Не удалось обновить подписки'
+                    });
+                }
+                sendJson(res, 200, {
+                    success: true,
+                    totalSubs: targetIds.length,
+                    refreshedSubs: refreshedSubs,
+                    failedSubs: failedSubs,
+                    updatedSlots: totalUpdatedSlots
+                });
+            };
+
+            var refreshNext = function() {
+                if (cursor >= targetIds.length) {
+                    return finishRefresh();
+                }
+
+                var subId = targetIds[cursor];
+                cursor++;
+
+                var subIdx = findSubIndexById(subId);
+                if (subIdx === -1) {
+                    return refreshNext();
+                }
+
+                var targetSub = savedSubs[subIdx];
+                var targetUrl = parsers.unwrapDeeplink(targetSub.url);
+                if (!targetUrl || (targetUrl.indexOf('http://') !== 0 && targetUrl.indexOf('https://') !== 0)) {
+                    failedSubs++;
+                    lastErrorText = 'Неверный формат ссылки подписки';
+                    return refreshNext();
+                }
+
+                fetchSubUrlLinks(targetUrl, function(errText, validLinks) {
+                    if (errText || !validLinks || validLinks.length === 0) {
+                        failedSubs++;
+                        lastErrorText = errText || 'Серверы не найдены';
+                        try {
+                            fs.writeFileSync(
+                                PARSE_ERROR_LOG,
+                                'TIME: ' + new Date().toISOString() + '\nSUB: ' + (targetSub.name || subId) + '\nERROR: ' + lastErrorText + '\n'
+                            );
+                        } catch (e) {}
+                        return refreshNext();
+                    }
+
+                    var freshIdx = findSubIndexById(subId);
+                    if (freshIdx !== -1) {
+                        savedSubs[freshIdx].links = validLinks;
+                        savedSubs[freshIdx].updatedAt = Date.now();
+                        saveSubsToDisk();
+                    }
+
+                    totalUpdatedSlots += updateHistoryForSub(subId, validLinks, true);
+                    refreshedSubs++;
+                    refreshNext();
+                });
+            };
+
+            refreshNext();
+            return;
+        }
+
         if (req.method === 'GET' && req.url === '/') {
             try {
                 var html = fs.readFileSync(BASE_PATH + '/phone.html', 'utf8');
@@ -632,6 +1074,7 @@ function initAndListen() {
                 ip: tvIp,
                 history: linkHistory,
                 subsCount: savedSubs.length,
+                slotSubsCount: getSlotSubIds().length,
                 pendingAction: pendingAction,
                 autostart: isAutoEnabled,
                 splitRu: splitStat.enabled,
@@ -650,97 +1093,6 @@ function initAndListen() {
                 function sendParseError(resObj, errorText) {
                     try { fs.writeFileSync(PARSE_ERROR_LOG, 'TIME: ' + new Date().toISOString() + '\nERROR: ' + errorText + '\n'); } catch (e) {}
                     sendJson(resObj, 400, { success: false, error: errorText });
-                }
-
-                function extractLinksFromText(textResponse) {
-                    try {
-                        var text = String(textResponse || '').trim();
-                        var validLinks = [];
-
-                        if (!text) {
-                            return { links: [], error: 'Пустой ответ' };
-                        }
-
-                        if (/^happ:\/\/crypt/i.test(text)) {
-                            return { links: [], error: 'Зашифрованная подписка Happ (happ://crypt...) не поддерживается напрямую' };
-                        }
-
-                        if (text.indexOf('<') === 0 || text.toLowerCase().indexOf('<!doctype') === 0) {
-                            var snippet = text.substring(0, 100).replace(/</g, '[').replace(/>/g, ']').replace(/\n/g, ' ');
-                            return { links: [], error: 'Блокировка HTML: ' + snippet + '...' };
-                        }
-
-                        var isJsonProcessed = false;
-
-                        if (text.indexOf('{') === 0 || text.indexOf('[') === 0) {
-                            try {
-                                var parsedJson = JSON.parse(text);
-                                if (parsedJson.links && Array.isArray(parsedJson.links)) {
-                                    for (var m = 0; m < parsedJson.links.length; m++) {
-                                        var lStr = parsedJson.links[m];
-                                        if (typeof lStr === 'string' && /(vless|vmess|trojan|ss|socks5h?|socks):\/\//i.test(lStr)) {
-                                            var nL = extractLinkName(lStr, validLinks.length + 1);
-                                            var existsL = false;
-                                            for (var jl = 0; jl < validLinks.length; jl++) { if (validLinks[jl].link === lStr) { existsL = true; break; } }
-                                            if (!existsL) validLinks.push({ name: nL, link: lStr });
-                                            if (validLinks.length >= 1000) break;
-                                        }
-                                    }
-                                    if (validLinks.length > 0) isJsonProcessed = true;
-                                } else {
-                                    var jsonArray = parsers.expandJsonProfiles(parsedJson);
-                                    for (var k = 0; k < jsonArray.length; k++) {
-                                        var serializedProfile = parsers.serializeJsonProfile(jsonArray[k]);
-                                        if (serializedProfile) {
-                                            var nameJson = jsonArray[k].remarks || parsers.extractJsonName(serializedProfile);
-                                            var existsJ = false;
-                                            for (var jj = 0; jj < validLinks.length; jj++) { if (validLinks[jj].link === serializedProfile) { existsJ = true; break; } }
-                                            if (!existsJ) validLinks.push({ name: nameJson, link: serializedProfile });
-                                            if (validLinks.length >= 1000) break;
-                                        }
-                                    }
-                                    if (validLinks.length > 0) isJsonProcessed = true;
-                                }
-                            } catch (jsonErr) {}
-                        }
-
-                        if (!isJsonProcessed && validLinks.length === 0) {
-                            var decoded = text;
-
-                            if (text.indexOf('://') === -1 && text.indexOf('{') === -1 && text.indexOf('[Interface]') === -1) {
-                                var tempDecoded = parsers.decodeBase64(text);
-                                if (tempDecoded) decoded = tempDecoded;
-                            }
-
-                            var regex = /(vless|vmess|trojan|ss|socks5h?|socks):\/\/[^\r\n"'<>]+/gi;
-                            var matches = decoded.match(regex);
-                            if (!matches) matches = text.match(regex);
-
-                            if (matches) {
-                                for (var mi = 0; mi < matches.length; mi++) {
-                                    var line = matches[mi].trim();
-                                    var name = extractLinkName(line, validLinks.length + 1);
-                                    var exists = false;
-                                    for (var mj = 0; mj < validLinks.length; mj++) { if (validLinks[mj].link === line) { exists = true; break; } }
-                                    if (!exists) validLinks.push({ name: name, link: line });
-                                    if (validLinks.length >= 1000) break;
-                                }
-                            } else if (text.indexOf('[Interface]') !== -1 && text.indexOf('[Peer]') !== -1) {
-                                var existsAWG = false;
-                                for (var w = 0; w < validLinks.length; w++) { if (validLinks[w].link === text) { existsAWG = true; break; } }
-                                if (!existsAWG) validLinks.push({ name: 'AmneziaWG Сервер', link: text });
-                            }
-                        }
-
-                        if (validLinks.length > 0) {
-                            return { links: validLinks, error: null };
-                        }
-
-                        var snippet2 = text.substring(0, 80);
-                        return { links: [], error: 'Серверы не найдены. Сниппет: ' + snippet2 };
-                    } catch (e) {
-                        return { links: [], error: 'Ошибка обработки: ' + e.message };
-                    }
                 }
 
                 function finishWithLinks(validLinks) {
@@ -780,51 +1132,7 @@ function initAndListen() {
                         }
                     }
 
-                    var updatedCount = 0;
-
-                    for (var ui = 0; ui < linkHistory.length; ui++) {
-                        if (activeSubId && linkHistory[ui].subId && linkHistory[ui].subId !== activeSubId) {
-                            continue;
-                        }
-
-                        var oldUrl = linkHistory[ui].link;
-                        var oldName = '';
-
-                        if (oldUrl && oldUrl.trim().indexOf('{') === 0) {
-                            oldName = parsers.extractJsonName(oldUrl);
-                        } else if (oldUrl && oldUrl.toLowerCase().indexOf('vmess://') === 0) {
-                            oldName = parsers.extractVmessName(oldUrl);
-                        } else if (oldUrl && /^(socks5h?|socks):\/\//i.test(oldUrl.trim())) {
-                            oldName = parsers.extractSocksName(oldUrl);
-                        } else if (oldUrl) {
-                            var lastHash = oldUrl.lastIndexOf('#');
-                            if (lastHash !== -1) {
-                                try { oldName = decodeURIComponent(oldUrl.substring(lastHash + 1)); }
-                                catch (e) { oldName = oldUrl.substring(lastHash + 1); }
-                            }
-                        }
-
-                        if (!oldName) continue;
-
-                        for (var vi = 0; vi < validLinks.length; vi++) {
-                            if (validLinks[vi].name === oldName) {
-                                if (oldUrl !== validLinks[vi].link) {
-                                    linkHistory[ui].link = validLinks[vi].link;
-                                    updatedCount++;
-
-                                    if (currentLink === oldUrl) {
-                                        currentLink = validLinks[vi].link;
-                                        try { fs.writeFileSync(LINK_FILE, currentLink); } catch (e) {}
-                                    }
-                                }
-                                break;
-                            }
-                        }
-                    }
-
-                    if (updatedCount > 0) {
-                        try { fs.writeFileSync(HISTORY_FILE, JSON.stringify(linkHistory)); } catch (e) {}
-                    }
+                    var updatedCount = updateHistoryForSub(activeSubId, validLinks, false);
 
                     sendJson(res, 200, {
                         success: true,
@@ -865,185 +1173,14 @@ function initAndListen() {
 
                         resolvedSubUrl = subUrl;
 
-                        function fetchCurl(targetUrl, cb) {
-                            execFile(
-                                MODERN_CURL,
-                                [
-                                    '-s', '-L', '-k',
-                                    '--connect-timeout', '5',
-                                    '--max-time', '15',
-                                    '-A', SUB_USER_AGENT,
-                                    '-H', 'X-HWID: ' + deviceHwid,
-                                    '-H', 'X-Device-OS: ' + SUB_DEVICE_OS,
-                                    '-H', 'X-Ver-OS: ' + SUB_VER_OS,
-                                    '-H', 'X-Device-Model: ' + SUB_DEVICE_MODEL,
-                                    targetUrl
-                                ],
-                                { timeout: 20000, maxBuffer: 5242880 },
-                                function(error, stdout, stderr) {
-                                    if (error) return cb((stderr || error.message).trim());
-                                    if (!stdout) return cb('Пустой ответ');
-                                    cb(null, stdout);
-                                }
-                            );
-                        }
-
-                        function fetchNative(currentUrl, redirectCount, cb, cookies) {
-                            if (redirectCount > 8) return cb('Цикл перенаправлений.');
-
-                            var finished = false;
-                            function safeCb(err, result) {
-                                if (finished) return;
-                                finished = true;
-                                cb(err, result);
+                        fetchSubUrlLinks(subUrl, function(errText, validLinks) {
+                            if (errText || !validLinks || validLinks.length === 0) {
+                                return sendParseError(res, errText || 'Серверы не найдены');
                             }
-
-                            var parsedUrl = urlModule.parse(currentUrl);
-                            var client = parsedUrl.protocol === 'https:' ? https : http;
-
-                            var reqHeaders = {
-                                'User-Agent': SUB_USER_AGENT,
-                                'Accept': 'application/json, text/plain, */*',
-                                'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
-                                'Accept-Encoding': 'gzip, deflate',
-                                'X-HWID': deviceHwid,
-                                'X-Device-OS': SUB_DEVICE_OS,
-                                'X-Ver-OS': SUB_VER_OS,
-                                'X-Device-Model': SUB_DEVICE_MODEL,
-                                'Host': parsedUrl.host
-                            };
-
-                            if (cookies) reqHeaders['Cookie'] = cookies;
-
-                            var options = {
-                                hostname: parsedUrl.hostname,
-                                port: parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80),
-                                path: parsedUrl.path,
-                                method: 'GET',
-                                headers: reqHeaders,
-                                rejectUnauthorized: false,
-                                servername: parsedUrl.hostname
-                            };
-
-                            var subReq = client.request(options, function(subRes) {
-                                var newCookies = cookies || '';
-                                if (subRes.headers['set-cookie']) {
-                                    var cList = subRes.headers['set-cookie'];
-                                    newCookies = Array.isArray(cList) ? cList.map(function(c) { return c.split(';')[0]; }).join('; ') : cList.split(';')[0];
-                                }
-
-                                if (subRes.statusCode >= 300 && subRes.statusCode < 400 && subRes.headers.location) {
-                                    var redirectUrl = parsers.unwrapDeeplink(subRes.headers.location);
-
-                                    if (/^happ:\/\/crypt/i.test(redirectUrl)) {
-                                        subRes.resume();
-                                        return safeCb('Зашифрованная подписка Happ (happ://crypt...) не поддерживается напрямую');
-                                    }
-
-                                    if (redirectUrl.indexOf('http://') !== 0 && redirectUrl.indexOf('https://') !== 0) {
-                                        redirectUrl = urlModule.resolve(currentUrl, redirectUrl);
-                                    }
-                                    subRes.resume();
-                                    return fetchNative(redirectUrl, redirectCount + 1, safeCb, newCookies);
-                                }
-
-                                var stream = subRes;
-                                if (subRes.headers['content-encoding'] === 'gzip') {
-                                    stream = subRes.pipe(zlib.createGunzip());
-                                } else if (subRes.headers['content-encoding'] === 'deflate') {
-                                    stream = subRes.pipe(zlib.createInflate());
-                                }
-
-                                if (stream !== subRes) {
-                                    subRes.on('error', function(resErr) {
-                                        safeCb('Ошибка потока HTTP: ' + resErr.message);
-                                    });
-                                }
-
-                                var subData = '';
-                                var tooLarge = false;
-                                stream.on('data', function(chunk) {
-                                    if (tooLarge) return;
-                                    subData += chunk;
-                                    if (subData.length > 1000000) {
-                                        tooLarge = true;
-                                        subReq.abort();
-                                        safeCb('Ответ сервера слишком большой (>1MB)');
-                                    }
-                                });
-
-                                stream.on('error', function(streamErr) {
-                                    subReq.abort();
-                                    safeCb('Ошибка чтения ответа: ' + streamErr.message);
-                                });
-
-                                stream.on('end', function() {
-                                    if (tooLarge) return;
-                                    if (subRes.statusCode !== 200) return safeCb('Ошибка HTTP ' + subRes.statusCode);
-                                    safeCb(null, subData);
-                                });
-                            });
-
-                            subReq.on('error', function(err) { safeCb('Сбой сети HTTP: ' + err.message); });
-                            subReq.setTimeout(10000, function() { subReq.abort(); safeCb('Таймаут соединения'); });
-                            subReq.end();
-                        }
-
-                        function fetchSubOnce(targetUrl, doneCb) {
-                            fetchCurl(targetUrl, function(errCurl, textCurl) {
-                                var isHtml = false;
-                                if (textCurl) {
-                                    var cText = textCurl.trim().toLowerCase();
-                                    if (cText.indexOf('<') === 0 || cText.indexOf('<!doctype') === 0) isHtml = true;
-                                }
-
-                                if (errCurl || isHtml || !textCurl) {
-                                    fetchNative(targetUrl, 0, function(errNat, textNat) {
-                                        if (errNat) {
-                                            return doneCb('Обе попытки провалились!\nCURL: ' + (errCurl || 'Блок HTML') + '\nNATIVE: ' + errNat, null);
-                                        }
-                                        doneCb(null, textNat);
-                                    });
-                                    return;
-                                }
-
-                                doneCb(null, textCurl);
-                            });
-                        }
-
-                        // Сначала пробуем чистый URL (HWID идёт в заголовке X-HWID), при неудаче — запасной заход с ?hwid=
-                        fetchSubOnce(subUrl, function(err1, text1) {
-                            var firstErr = err1;
-                            if (!err1 && text1) {
-                                var res1 = extractLinksFromText(text1);
-                                if (res1.links.length > 0) {
-                                    return finishWithLinks(res1.links);
-                                }
-                                firstErr = res1.error;
-                            }
-
-                            if (firstErr && firstErr.indexOf('happ://crypt') !== -1) {
-                                return sendParseError(res, firstErr);
-                            }
-
-                            if (subUrl.indexOf('hwid=') === -1) {
-                                var hwidUrl = subUrl + (subUrl.indexOf('?') !== -1 ? '&' : '?') + 'hwid=' + encodeURIComponent(deviceHwid);
-                                fetchSubOnce(hwidUrl, function(err2, text2) {
-                                    if (!err2 && text2) {
-                                        var res2 = extractLinksFromText(text2);
-                                        if (res2.links.length > 0) {
-                                            return finishWithLinks(res2.links);
-                                        }
-                                    }
-                                    sendParseError(res, firstErr || err2 || 'Серверы не найдены');
-                                });
-                                return;
-                            }
-
-                            sendParseError(res, firstErr || 'Серверы не найдены');
+                            finishWithLinks(validLinks);
                         });
                     } else if (rawInputText) {
-                        var textResult = extractLinksFromText(rawInputText);
+                        var textResult = extractLinksFromSubText(rawInputText);
                         if (textResult.links.length > 0) {
                             finishWithLinks(textResult.links);
                         } else {
@@ -1200,7 +1337,7 @@ function initAndListen() {
         }
 
         if (req.method === 'POST' && req.url === '/start-vpn') {
-            if (isBusy) return sendJson(res, 400, { success: false, error: 'Операция уже выполняется' });
+            if (isBusy || isRefreshingSubs) return sendJson(res, 400, { success: false, error: 'Операция уже выполняется' });
             isBusy = true;
             vpnScripts.prepareStartScript(currentLink, function(err, cmd) {
                 if (err) { isBusy = false; return sendJson(res, 400, { success: false, error: err.message }); }
@@ -1221,7 +1358,7 @@ function initAndListen() {
             if (isBusy) return sendJson(res, 400, { success: false, error: 'Операция уже выполняется' });
             isBusy = true;
 
-            function runFallbackStop() {
+            var runFallbackStop = function() {
                 var stopCmd = vpnScripts.buildStopCommand(true);
                 try {
                     fs.writeFileSync(STOP_SCRIPT, '#!/bin/sh\n' + stopCmd + '\n');
@@ -1233,7 +1370,7 @@ function initAndListen() {
                     if (execErr) return sendJson(res, 400, { success: false, error: execErr.message });
                     sendJson(res, 200, { success: true });
                 }, 15000);
-            }
+            };
 
             // Пытаемся остановить через уже запущенный от root watchdog (без вызова luna-send-pub)
             var dieWritten = false;
@@ -1308,11 +1445,22 @@ function initAndListen() {
 
         if (req.method === 'GET' && req.url === '/run-diagnostics') {
             var diagCmds = [
+                'echo \'--- SYSTEM & TUN ---\'',
+                'echo "OS: $(cat /etc/starfish-release 2>/dev/null || uname -o)"',
+                'echo "Kernel: $(uname -rm)"',
+                'echo "User: $(id -un) (uid=$(id -u))"',
+                'echo "TUN dev: $(ls -l /dev/net/tun 2>/dev/null || echo \'missing\')"',
+                'echo "TUN misc: $(grep tun /proc/misc 2>/dev/null || echo \'not in /proc/misc\')"',
+                'echo "Default route: $(ip route 2>/dev/null | grep ^default | head -n 1 || echo \'none\')"',
+                'echo \'\'',
                 'echo \'--- STARTUP LOG ---\'',
                 'tail -n 25 ' + START_LOG + ' 2>/dev/null || echo \'No log\'',
                 'echo \'\'',
-                'echo \'--- XRAY LOG ---\'',
-                'tail -n 35 ' + RUNTIME_PATH + '/xray.log 2>/dev/null | grep -v \'│\' | grep -v \'─\' | grep -v \'┌\' | grep -v \'└\' || echo \'No log\''
+                'echo \'--- XRAY / AWG LOG ---\'',
+                'tail -n 35 ' + RUNTIME_PATH + '/xray.log 2>/dev/null | grep -v \'│\' | grep -v \'─\' | grep -v \'┌\' | grep -v \'└\' || echo \'No log\'',
+                'echo \'\'',
+                'echo \'--- SUB PARSE ERROR ---\'',
+                'tail -n 10 ' + PARSE_ERROR_LOG + ' 2>/dev/null || echo \'No errors\''
             ].join(' ; ');
 
             exec(diagCmds, function(error, stdout, stderr) {

@@ -1,23 +1,3 @@
-:root {
-    --bg: #0c0f13;
-    --panel: #131820;
-    --panel-alt: #181f29;
-    --panel-focus: #212a38;
-    --border: #252e3b;
-    --border-strong: #344154;
-    --text: #eef2f7;
-    --muted: #8a96a8;
-    --dim: #5c6675;
-    --accent: #3dd9b8;
-    --accent-bg: #142827;
-    --accent-bg-focus: #1a3835;
-    --accent-border: #256e62;
-    --danger: #ff6b6b;
-    --danger-bg: #2a181c;
-    --focus: #ffffff;
-    --mono: 'Courier New', Courier, monospace;
-}
-
 * {
     margin: 0;
     padding: 0;
@@ -29,8 +9,8 @@ html, body {
     height: 100%;
     overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
-    color: var(--text);
-    background: var(--bg);
+    color: #eef2f7;
+    background: #0c0f13;
 }
 
 #app {
@@ -48,7 +28,7 @@ html, body {
     align-items: center;
     padding-bottom: 16px;
     margin-bottom: 20px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid #252e3b;
 }
 
 .logo {
@@ -60,7 +40,7 @@ html, body {
 }
 
 .logo span {
-    color: var(--accent);
+    color: #3dd9b8;
 }
 
 .logo-light {
@@ -68,10 +48,10 @@ html, body {
 }
 
 .version {
-    font-family: var(--mono);
-    color: var(--accent);
-    background: var(--accent-bg);
-    border: 1px solid var(--accent-border);
+    font-family: 'Courier New', Courier, monospace;
+    color: #3dd9b8;
+    background: #142827;
+    border: 1px solid #256e62;
     border-radius: 4px;
     padding: 2px 8px;
     font-size: 16px;
@@ -81,10 +61,10 @@ html, body {
 
 .feature-badge {
     font-size: 14px;
-    color: var(--muted);
+    color: #8a96a8;
     margin-left: 14px;
     font-weight: 400;
-    border-left: 1px solid var(--border-strong);
+    border-left: 1px solid #344154;
     padding-left: 14px;
 }
 
@@ -95,9 +75,9 @@ html, body {
 
 .diag-btn-top {
     margin-right: 16px;
-    background: var(--accent-bg);
-    border: 2px solid var(--accent-border);
-    color: var(--accent);
+    background: #142827;
+    border: 2px solid #256e62;
+    color: #3dd9b8;
     border-radius: 6px;
     padding: 8px 16px;
     font-family: inherit;
@@ -118,8 +98,8 @@ html, body {
 
 .diag-btn-top:focus,
 .diag-btn-top:hover {
-    background: var(--accent);
-    border-color: var(--focus);
+    background: #3dd9b8;
+    border-color: #ffffff;
     color: #0c0f13;
 }
 
@@ -128,8 +108,8 @@ html, body {
     display: flex;
     align-items: center;
     margin-right: 16px;
-    background: var(--panel);
-    border: 1px solid var(--border);
+    background: #131820;
+    border: 1px solid #252e3b;
     border-radius: 6px;
     padding: 6px 14px;
 }
@@ -141,7 +121,7 @@ html, body {
 .autostart-label {
     font-size: 13px;
     font-weight: 700;
-    color: var(--muted);
+    color: #8a96a8;
     letter-spacing: 0.6px;
     margin-right: 12px;
     white-space: nowrap;
@@ -169,8 +149,8 @@ html, body {
     left: 0;
     right: 0;
     bottom: 0;
-    background: var(--panel-alt);
-    border: 1px solid var(--border-strong);
+    background: #181f29;
+    border: 1px solid #344154;
     border-radius: 4px;
 }
 
@@ -181,18 +161,18 @@ html, body {
     width: 16px;
     left: 3px;
     top: 3px;
-    background: var(--muted);
+    background: #8a96a8;
     border-radius: 2px;
 }
 
 input:checked + .slider {
-    background: var(--accent-bg);
-    border-color: var(--accent);
+    background: #142827;
+    border-color: #3dd9b8;
 }
 
 input:checked + .slider:before {
     left: 23px;
-    background: var(--accent);
+    background: #3dd9b8;
 }
 
 .slider.round {
@@ -204,24 +184,24 @@ input:checked + .slider:before {
 }
 
 .switch input:focus + .slider {
-    border-color: var(--focus);
-    outline: 2px solid var(--focus);
+    border-color: #ffffff;
+    outline: 2px solid #ffffff;
     outline-offset: 2px;
 }
 
 .status-badge {
     padding: 8px 16px;
     border-radius: 6px;
-    background: var(--panel-alt);
-    border: 1px solid var(--border-strong);
-    color: var(--muted);
+    background: #181f29;
+    border: 1px solid #344154;
+    color: #8a96a8;
     font-weight: 700;
 }
 
 .status-badge.connected {
-    background: var(--accent-bg);
-    color: var(--accent);
-    border-color: var(--accent-border);
+    background: #142827;
+    color: #3dd9b8;
+    border-color: #256e62;
 }
 
 /* === ОСНОВНАЯ СЕТКА === */
@@ -255,8 +235,8 @@ input:checked + .slider:before {
 }
 
 .card {
-    background: var(--panel);
-    border: 1px solid var(--border);
+    background: #131820;
+    border: 1px solid #252e3b;
     border-radius: 6px;
     padding: 18px 20px;
 }
@@ -269,27 +249,27 @@ input:checked + .slider:before {
     font-size: 16px;
     text-transform: uppercase;
     letter-spacing: 0.8px;
-    color: var(--text);
+    color: #eef2f7;
     margin-bottom: 10px;
 }
 
 .about p {
-    color: var(--muted);
+    color: #8a96a8;
     font-size: 15px;
     line-height: 1.55;
 }
 
 .warning-box {
     margin-top: 12px;
-    background: var(--panel-alt);
+    background: #181f29;
     border-radius: 4px;
     padding: 10px 12px;
-    border: 1px solid var(--accent-border);
+    border: 1px solid #256e62;
 }
 
 .warning-box p {
     font-size: 13px;
-    color: var(--accent);
+    color: #3dd9b8;
     line-height: 1.4;
     margin: 0;
 }
@@ -300,8 +280,8 @@ input:checked + .slider:before {
     justify-content: space-between;
     align-items: center;
     flex-shrink: 0;
-    background: var(--panel);
-    border: 1px solid var(--border);
+    background: #131820;
+    border: 1px solid #252e3b;
     border-radius: 6px;
     padding: 18px 20px;
 }
@@ -335,7 +315,7 @@ input:checked + .slider:before {
 
 .info-label {
     font-size: 12px;
-    color: var(--muted);
+    color: #8a96a8;
     text-transform: uppercase;
     letter-spacing: 0.9px;
     margin-bottom: 5px;
@@ -344,7 +324,7 @@ input:checked + .slider:before {
 
 .info-value {
     font-size: 19px;
-    color: var(--text);
+    color: #eef2f7;
     font-weight: 700;
     white-space: nowrap;
     overflow: hidden;
@@ -352,12 +332,12 @@ input:checked + .slider:before {
 }
 
 #ip-address {
-    font-family: var(--mono);
+    font-family: 'Courier New', Courier, monospace;
     font-size: 18px;
 }
 
 .info-value.off {
-    color: var(--danger);
+    color: #ff6b6b;
     font-weight: 500;
 }
 
@@ -386,11 +366,11 @@ input:checked + .slider:before {
 }
 
 .dot-red {
-    background: var(--danger);
+    background: #ff6b6b;
 }
 
 .dot-green {
-    background: var(--accent);
+    background: #3dd9b8;
 }
 
 .status-text {
@@ -399,11 +379,11 @@ input:checked + .slider:before {
 }
 
 .text-red {
-    color: var(--danger);
+    color: #ff6b6b;
 }
 
 .text-green {
-    color: var(--accent);
+    color: #3dd9b8;
 }
 
 .qr-wrapper {
@@ -430,15 +410,15 @@ input:checked + .slider:before {
 
 /* === ИНФО-БЛОК === */
 .promo-unified {
-    background: var(--panel);
-    border: 1px solid var(--border);
+    background: #131820;
+    border: 1px solid #252e3b;
     padding: 18px 20px;
     min-height: 0;
     overflow: hidden;
 }
 
 .promo-label {
-    color: var(--accent);
+    color: #3dd9b8;
     font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.9px;
@@ -463,7 +443,7 @@ input:checked + .slider:before {
 .promo-section-gap {
     margin-top: 16px;
     padding-top: 14px;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid #252e3b;
 }
 
 .promo2-img-container {
@@ -482,8 +462,8 @@ input:checked + .slider:before {
     width: 240px;
     height: 240px;
     border-radius: 50%;
-    border: 3px solid var(--border-strong);
-    background: var(--panel);
+    border: 3px solid #344154;
+    background: #131820;
     display: flex;
     justify-content: center;
     align-items: center;
@@ -492,28 +472,28 @@ input:checked + .slider:before {
 }
 
 .vpn-button.active {
-    border-color: var(--accent);
-    background: var(--accent-bg);
+    border-color: #3dd9b8;
+    background: #142827;
 }
 
 .vpn-button:focus {
-    border-color: var(--focus);
-    background: var(--panel-focus);
+    border-color: #ffffff;
+    background: #212a38;
 }
 
 .vpn-button.active:focus {
-    border-color: var(--focus);
-    background: var(--accent-bg-focus);
+    border-color: #ffffff;
+    background: #1a3835;
 }
 
 .power-svg {
     width: 96px;
     height: 96px;
-    color: var(--text);
+    color: #eef2f7;
 }
 
 .vpn-button.active .power-svg {
-    color: var(--accent);
+    color: #3dd9b8;
 }
 
 .button-caption {
@@ -521,7 +501,7 @@ input:checked + .slider:before {
     min-height: 28px;
     font-size: 20px;
     font-weight: 700;
-    color: var(--text);
+    color: #eef2f7;
 }
 
 /* === СПИСОК СЕРВЕРОВ === */
@@ -530,29 +510,29 @@ input:checked + .slider:before {
     margin-top: 14px;
     overflow: hidden;
     border-radius: 6px;
-    background: var(--panel);
-    border: 1px solid var(--border);
+    background: #131820;
+    border: 1px solid #252e3b;
 }
 
 .server-header {
     padding: 12px 16px;
-    background: var(--panel-alt);
+    background: #181f29;
     text-align: center;
     font-size: 18px;
     font-weight: 700;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid #252e3b;
     display: flex;
     align-items: center;
     justify-content: center;
 }
 
 .server-counter {
-    font-family: var(--mono);
+    font-family: 'Courier New', Courier, monospace;
     font-size: 13px;
     font-weight: 700;
-    color: var(--text);
-    background: var(--panel);
-    border: 1px solid var(--border-strong);
+    color: #eef2f7;
+    background: #131820;
+    border: 1px solid #344154;
     padding: 2px 8px;
     border-radius: 4px;
     margin-left: 10px;
@@ -567,81 +547,110 @@ input:checked + .slider:before {
 .server-item {
     width: 50%;
     padding: 11px 14px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid #252e3b;
     border-left: 4px solid transparent;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     outline: none;
     cursor: pointer;
-    background: var(--panel);
-    color: var(--text);
+    background: #131820;
+    color: #eef2f7;
     font-size: 16px;
 }
 
 .server-item:nth-child(odd) {
-    border-right: 1px solid var(--border);
+    border-right: 1px solid #252e3b;
 }
 
 .server-item.full-width {
     width: 100%;
     border-right: none;
     text-align: center;
-    color: var(--muted);
+    color: #8a96a8;
     padding: 18px;
 }
 
 .server-item.active {
-    background: var(--accent-bg);
-    border-left-color: var(--accent);
-    color: var(--accent);
+    background: #142827;
+    border-left-color: #3dd9b8;
+    color: #3dd9b8;
     font-weight: 600;
 }
 
 .server-item:focus {
-    background: var(--panel-focus);
-    border-left-color: var(--focus);
+    background: #212a38;
+    border-left-color: #ffffff;
     color: #ffffff;
 }
 
 .server-item.active:focus {
-    background: var(--accent-bg-focus);
-    border-left-color: var(--focus);
+    background: #1a3835;
+    border-left-color: #ffffff;
     color: #ffffff;
 }
 
-.clear-history {
+/* === НИЖНЯЯ ПАНЕЛЬ КНОПОК СЕРВЕР-ЛИСТА === */
+.server-actions-row {
+    display: flex;
     width: 100%;
-    border: none;
-    border-top: 1px solid var(--border);
-    padding: 13px;
-    background: var(--panel-alt);
-    color: var(--muted);
-    cursor: pointer;
-    outline: none;
-    font-size: 15px;
-    font-weight: 600;
+    border-top: 1px solid #252e3b;
 }
 
-.clear-history:focus {
-    background: var(--danger-bg);
-    color: var(--danger);
+.server-action-btn {
+    flex: 1 1 0%;
+    min-width: 0;
+    border: none;
+    padding: 13px 10px;
+    background: #181f29;
+    color: #8a96a8;
+    cursor: pointer;
+    outline: none;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.clear-history:focus,
+.clear-history:hover {
+    background: #2a181c;
+    color: #ff6b6b;
+}
+
+.refresh-subs {
+    border-left: 1px solid #252e3b;
+    background: #142827;
+    color: #3dd9b8;
+}
+
+.refresh-subs:focus,
+.refresh-subs:hover {
+    background: #3dd9b8;
+    color: #0c0f13;
+}
+
+.refresh-subs.is-busy {
+    opacity: 0.6;
+    cursor: default;
 }
 
 /* === ФУТЕР === */
 .footer {
     margin-top: 16px;
-    background: var(--panel);
-    border: 1px solid var(--border);
+    background: #131820;
+    border: 1px solid #252e3b;
     border-radius: 6px;
     padding: 12px;
     text-align: center;
-    color: var(--muted);
+    color: #8a96a8;
     font-size: 15px;
 }
 
 .footer-link {
-    color: var(--accent);
+    color: #3dd9b8;
     font-weight: 600;
 }
 
@@ -651,11 +660,11 @@ input:checked + .slider:before {
     position: fixed;
     bottom: 28px;
     right: 36px;
-    background: var(--panel-alt);
-    border: 2px solid var(--accent);
+    background: #181f29;
+    border: 2px solid #3dd9b8;
     border-radius: 6px;
     padding: 14px 18px;
-    color: var(--text);
+    color: #eef2f7;
     font-size: 16px;
     font-weight: 600;
     z-index: 9000;
@@ -666,13 +675,13 @@ input:checked + .slider:before {
 }
 
 .toast.error {
-    border-color: var(--danger);
-    background: var(--danger-bg);
+    border-color: #ff6b6b;
+    background: #2a181c;
 }
 
 .toast.success {
-    border-color: var(--accent);
-    background: var(--accent-bg);
+    border-color: #3dd9b8;
+    background: #142827;
 }
 
 /* === МОДАЛЬНЫЕ ОКНА (БЕЗ ПРОЗРАЧНОСТИ ФОНА) === */
@@ -696,8 +705,8 @@ input:checked + .slider:before {
     padding: 32px 38px;
     position: relative;
     text-align: left;
-    background: var(--panel);
-    border: 2px solid var(--border-strong);
+    background: #131820;
+    border: 2px solid #344154;
     border-radius: 8px;
 }
 
@@ -709,11 +718,11 @@ input:checked + .slider:before {
 }
 
 .welcome-step-label {
-    font-family: var(--mono);
+    font-family: 'Courier New', Courier, monospace;
     font-size: 14px;
     font-weight: 700;
     letter-spacing: 1px;
-    color: var(--accent);
+    color: #3dd9b8;
 }
 
 .welcome-dots {
@@ -725,13 +734,13 @@ input:checked + .slider:before {
     width: 10px;
     height: 10px;
     border-radius: 2px;
-    background: var(--border-strong);
+    background: #344154;
     margin-left: 8px;
 }
 
 .welcome-dot.active {
     width: 28px;
-    background: var(--accent);
+    background: #3dd9b8;
 }
 
 .welcome-slide {
@@ -757,7 +766,7 @@ input:checked + .slider:before {
 }
 
 .welcome-title-wrap svg.welcome-icon-mint {
-    stroke: var(--accent);
+    stroke: #3dd9b8;
 }
 
 .welcome-title-wrap h2 {
@@ -769,14 +778,14 @@ input:checked + .slider:before {
 
 .welcome-text {
     font-size: 18px;
-    color: var(--text);
+    color: #eef2f7;
     line-height: 1.5;
     margin-bottom: 14px;
 }
 
 .welcome-list {
     font-size: 18px;
-    color: var(--text);
+    color: #eef2f7;
     line-height: 1.6;
     margin-bottom: 20px;
     padding-left: 24px;
@@ -791,15 +800,15 @@ input:checked + .slider:before {
 }
 
 .compat-box {
-    background: var(--bg);
-    border: 1px solid var(--border);
+    background: #0c0f13;
+    border: 1px solid #252e3b;
     padding: 18px 22px;
     border-radius: 6px;
     text-align: center;
 }
 
 .compat-label {
-    color: var(--accent);
+    color: #3dd9b8;
     font-size: 13px;
     font-weight: 700;
     letter-spacing: 0.8px;
@@ -807,7 +816,7 @@ input:checked + .slider:before {
 }
 
 .compat-url {
-    font-family: var(--mono);
+    font-family: 'Courier New', Courier, monospace;
     font-size: 26px;
     font-weight: 700;
     color: #ffffff;
@@ -815,7 +824,7 @@ input:checked + .slider:before {
 
 .compat-hint {
     font-size: 15px;
-    color: var(--muted);
+    color: #8a96a8;
     line-height: 1.45;
     margin-top: 8px;
 }
@@ -825,8 +834,8 @@ input:checked + .slider:before {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    background: var(--bg);
-    border: 1px solid var(--border);
+    background: #0c0f13;
+    border: 1px solid #252e3b;
     border-radius: 6px;
     padding: 14px 18px;
     margin: 4px 0 18px;
@@ -848,12 +857,12 @@ input:checked + .slider:before {
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.9px;
-    color: var(--muted);
+    color: #8a96a8;
     margin-bottom: 4px;
 }
 
 .mock-ip {
-    font-family: var(--mono);
+    font-family: 'Courier New', Courier, monospace;
     font-size: 18px;
     font-weight: 700;
     color: #ffffff;
@@ -862,7 +871,7 @@ input:checked + .slider:before {
 .mock-status {
     font-size: 16px;
     font-weight: 600;
-    color: var(--dim);
+    color: #5c6675;
     display: flex;
     align-items: center;
 }
@@ -872,19 +881,19 @@ input:checked + .slider:before {
     width: 9px;
     height: 9px;
     border-radius: 2px;
-    background: var(--dim);
+    background: #5c6675;
     margin-right: 7px;
 }
 
 .mock-muted {
-    color: var(--dim);
+    color: #5c6675;
 }
 
 .mock-highlight {
-    border: 2px solid var(--accent);
+    border: 2px solid #3dd9b8;
     border-radius: 6px;
     padding: 8px 12px;
-    background: var(--accent-bg);
+    background: #142827;
 }
 
 .mock-qr-col {
@@ -907,8 +916,8 @@ input:checked + .slider:before {
     margin-top: 14px;
     padding: 12px 16px;
     border-radius: 6px;
-    background: var(--accent-bg);
-    border: 1px solid var(--accent-border);
+    background: #142827;
+    border: 1px solid #256e62;
     color: #d6f5ee;
     font-size: 16px;
     line-height: 1.45;
@@ -918,8 +927,8 @@ input:checked + .slider:before {
 .mock-split-bar {
     display: flex;
     align-items: center;
-    background: var(--bg);
-    border: 1px solid var(--accent-border);
+    background: #0c0f13;
+    border: 1px solid #256e62;
     border-radius: 6px;
     padding: 12px 16px;
     margin: 4px 0 16px;
@@ -940,8 +949,8 @@ input:checked + .slider:before {
     width: 44px;
     height: 24px;
     border-radius: 4px;
-    background: var(--accent-bg);
-    border: 1px solid var(--accent);
+    background: #142827;
+    border: 1px solid #3dd9b8;
     margin-right: 16px;
     flex-shrink: 0;
 }
@@ -953,17 +962,17 @@ input:checked + .slider:before {
     width: 16px;
     height: 16px;
     border-radius: 2px;
-    background: var(--accent);
+    background: #3dd9b8;
 }
 
 .mock-split-hint {
     font-size: 15px;
-    color: var(--muted);
+    color: #8a96a8;
 }
 
 .ru-chips-box {
-    background: var(--bg);
-    border: 1px solid var(--border);
+    background: #0c0f13;
+    border: 1px solid #252e3b;
     border-radius: 6px;
     padding: 14px 16px;
     margin: 0 0 14px;
@@ -982,16 +991,16 @@ input:checked + .slider:before {
     padding: 6px 12px;
     margin: 4px;
     border-radius: 4px;
-    background: var(--accent-bg);
-    border: 1px solid var(--accent-border);
-    color: var(--accent);
+    background: #142827;
+    border: 1px solid #256e62;
+    color: #3dd9b8;
     font-size: 15px;
     font-weight: 700;
 }
 
 .welcome-footnote {
     font-size: 15px;
-    color: var(--muted);
+    color: #8a96a8;
     line-height: 1.45;
 }
 
@@ -1005,9 +1014,9 @@ input:checked + .slider:before {
 .welcome-btn {
     width: 100%;
     flex: 1;
-    background: var(--accent-bg);
-    border: 2px solid var(--accent);
-    color: var(--accent);
+    background: #142827;
+    border: 2px solid #3dd9b8;
+    color: #3dd9b8;
     padding: 15px 20px;
     font-family: inherit;
     font-size: 20px;
@@ -1019,8 +1028,8 @@ input:checked + .slider:before {
 
 .welcome-btn:focus,
 .welcome-btn:hover {
-    background: var(--accent);
-    border-color: var(--focus);
+    background: #3dd9b8;
+    border-color: #ffffff;
     color: #0c0f13;
 }
 
@@ -1029,15 +1038,15 @@ input:checked + .slider:before {
     width: auto;
     padding: 15px 26px;
     margin-right: 14px;
-    background: var(--panel-alt);
-    border-color: var(--border-strong);
-    color: var(--text);
+    background: #181f29;
+    border-color: #344154;
+    color: #eef2f7;
 }
 
 .welcome-btn-secondary:focus,
 .welcome-btn-secondary:hover {
-    background: var(--panel-focus);
-    border-color: var(--focus);
+    background: #212a38;
+    border-color: #ffffff;
     color: #ffffff;
 }
 
@@ -1051,7 +1060,7 @@ input:checked + .slider:before {
     width: 90%;
     height: 85%;
     background: #0a0d11;
-    border: 2px solid var(--accent);
+    border: 2px solid #3dd9b8;
     border-radius: 6px;
     display: flex;
     flex-direction: column;
@@ -1060,16 +1069,16 @@ input:checked + .slider:before {
 }
 
 .diag-header {
-    background: var(--panel-alt);
+    background: #181f29;
     padding: 14px 22px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid #252e3b;
     display: flex;
     justify-content: space-between;
     align-items: center;
 }
 
 .diag-title {
-    color: var(--text);
+    color: #eef2f7;
     font-weight: 700;
     font-size: 19px;
     display: flex;
@@ -1086,13 +1095,437 @@ input:checked + .slider:before {
     flex: 1;
     width: 100%;
     background: #0a0d11;
-    color: var(--accent);
+    color: #3dd9b8;
     border: none;
     padding: 22px;
-    font-family: var(--mono);
+    font-family: 'Courier New', Courier, monospace;
     font-size: 16px;
     line-height: 1.5;
     resize: none;
     outline: none;
     pointer-events: none;
+}
+
+/* ==========================================================================
+   АДАПТАЦИЯ ПОД 1280x720 (HD / webOS 3.4+ БЕЗ TRANSFORM SCALE)
+   ========================================================================== */
+@media (max-width: 1366px) {
+    #app {
+        padding: 16px 24px;
+    }
+
+    /* Шапка */
+    .header {
+        padding-bottom: 10px;
+        margin-bottom: 12px;
+    }
+
+    .logo {
+        font-size: 28px;
+    }
+
+    .version {
+        font-size: 13px;
+        padding: 2px 7px;
+        margin-left: 8px;
+    }
+
+    .feature-badge {
+        font-size: 12px;
+        margin-left: 10px;
+        padding-left: 10px;
+    }
+
+    .diag-btn-top {
+        margin-right: 10px;
+        padding: 6px 12px;
+        font-size: 13px;
+    }
+
+    .diag-btn-top svg {
+        width: 15px;
+        height: 15px;
+        margin-right: 6px;
+    }
+
+    .autostart-header-block {
+        margin-right: 10px;
+        padding: 5px 10px;
+    }
+
+    .autostart-label {
+        font-size: 12px;
+        margin-right: 8px;
+    }
+
+    .switch {
+        width: 38px;
+        height: 22px;
+    }
+
+    .slider:before {
+        width: 14px;
+        height: 14px;
+        left: 3px;
+        top: 3px;
+    }
+
+    input:checked + .slider:before {
+        left: 19px;
+    }
+
+    /* Основная сетка */
+    .left {
+        width: 46%;
+        margin-right: 16px;
+    }
+
+    .left > div {
+        margin-bottom: 12px;
+    }
+
+    .right {
+        width: 54%;
+    }
+
+    .card {
+        padding: 12px 14px;
+    }
+
+    .about h3 {
+        font-size: 14px;
+        margin-bottom: 6px;
+    }
+
+    .about p {
+        font-size: 13px !important;
+        line-height: 1.4;
+    }
+
+    .about p + p {
+        margin-top: 8px !important;
+    }
+
+    .warning-box {
+        margin-top: 8px;
+        padding: 8px 10px;
+    }
+
+    .warning-box p {
+        font-size: 12px !important;
+    }
+
+    /* Панель сети и QR (IP + Статус в 1-й строке, Ссылка на всю ширину во 2-й) */
+    .network-info-card {
+        padding: 12px 14px;
+    }
+
+    .network-details {
+        flex-wrap: wrap;
+        align-items: flex-start;
+    }
+
+    .network-details .info-group {
+        margin-right: 18px;
+    }
+
+    .network-details .info-group:last-child {
+        flex: 0 0 100%;
+        width: 100%;
+        margin-top: 8px;
+        margin-right: 0;
+    }
+
+    .info-label {
+        font-size: 12px;
+        margin-bottom: 3px;
+        letter-spacing: 0.6px;
+    }
+
+    .info-value {
+        font-size: 15px;
+    }
+
+    #ip-address {
+        font-size: 14px;
+    }
+
+    #linkStatus {
+        font-size: 14px;
+        line-height: 1.25;
+    }
+
+    .status-dot {
+        width: 9px;
+        height: 9px;
+        margin-right: 6px;
+    }
+
+    .status-text {
+        font-size: 15px;
+    }
+
+    .qr-wrapper {
+        margin-left: 12px;
+    }
+
+    .qr-wrapper .info-label {
+        margin-bottom: 4px !important;
+    }
+
+    #qrcode-box {
+        width: 88px;
+        height: 88px;
+    }
+
+    /* Инфо-блок */
+    .promo-unified {
+        padding: 12px 14px;
+    }
+
+    .promo-label {
+        font-size: 12px;
+    }
+
+    .promo-text {
+        font-size: 13px;
+        margin-top: 6px;
+        margin-bottom: 6px;
+        line-height: 1.4;
+    }
+
+    .promo-section-gap {
+        margin-top: 10px;
+        padding-top: 10px;
+    }
+
+    .promo2-img {
+        width: 110px !important;
+    }
+
+    /* Кнопка питания VPN */
+    .vpn-button {
+        width: 154px;
+        height: 154px;
+    }
+
+    .power-svg {
+        width: 64px;
+        height: 64px;
+    }
+
+    .button-caption {
+        margin-top: 6px;
+        min-height: 20px;
+        font-size: 15px;
+    }
+
+    /* Список серверов (8 рядов + шапка + нижние кнопки гарантированно влезают в 720px) */
+    .server-card {
+        margin-top: 8px;
+    }
+
+    .server-header {
+        padding: 8px 12px;
+        font-size: 15px;
+    }
+
+    .server-counter {
+        font-size: 12px;
+        padding: 1px 7px;
+        margin-left: 8px;
+    }
+
+    .server-item {
+        padding: 8px 11px;
+        font-size: 14px;
+        line-height: 1.25;
+    }
+
+    .server-item.full-width {
+        padding: 14px;
+    }
+
+    .server-action-btn {
+        padding: 9px 8px;
+        font-size: 13px;
+    }
+
+    /* Футер и уведомления */
+    .footer {
+        margin-top: 10px;
+        padding: 8px 12px;
+        font-size: 13px;
+    }
+
+    .toast {
+        bottom: 18px;
+        right: 24px;
+        padding: 10px 14px;
+        font-size: 14px;
+    }
+
+    /* Модальное окно первого запуска */
+    .welcome-card {
+        width: 760px;
+        max-width: 94%;
+        padding: 20px 26px;
+    }
+
+    .welcome-progress {
+        margin-bottom: 12px;
+    }
+
+    .welcome-step-label {
+        font-size: 12px;
+    }
+
+    .welcome-title-wrap {
+        margin-bottom: 10px;
+    }
+
+    .welcome-title-wrap svg {
+        width: 26px;
+        height: 26px;
+        margin-right: 10px;
+    }
+
+    .welcome-title-wrap h2 {
+        font-size: 21px;
+    }
+
+    .welcome-text {
+        font-size: 14px;
+        line-height: 1.4;
+        margin-bottom: 10px;
+    }
+
+    .welcome-list {
+        font-size: 14px;
+        line-height: 1.45;
+        margin-bottom: 12px;
+        padding-left: 20px;
+    }
+
+    .welcome-list li {
+        margin-bottom: 5px;
+    }
+
+    .compat-box {
+        padding: 12px 16px;
+    }
+
+    .compat-label {
+        font-size: 12px;
+        margin-bottom: 5px;
+    }
+
+    .compat-url {
+        font-size: 20px;
+    }
+
+    .compat-hint {
+        font-size: 13px;
+        margin-top: 5px;
+    }
+
+    .mock-net-card {
+        padding: 10px 14px;
+        margin: 4px 0 12px;
+    }
+
+    .mock-net-group {
+        margin-right: 16px;
+    }
+
+    .mock-ip {
+        font-size: 14px;
+    }
+
+    .mock-status {
+        font-size: 13px;
+    }
+
+    .mock-highlight {
+        padding: 6px 10px;
+    }
+
+    .welcome-tip {
+        margin-top: 10px;
+        padding: 9px 12px;
+        font-size: 13px;
+    }
+
+    .mock-split-bar {
+        padding: 8px 12px;
+        margin: 4px 0 10px;
+    }
+
+    .mock-split-label {
+        font-size: 12px;
+        margin-right: 10px;
+    }
+
+    .mock-split-hint {
+        font-size: 13px;
+    }
+
+    .ru-chips-box {
+        padding: 10px 12px;
+        margin: 0 0 10px;
+    }
+
+    .ru-chips-row {
+        margin-top: 6px;
+    }
+
+    .ru-chip {
+        padding: 4px 10px;
+        margin: 3px;
+        font-size: 13px;
+    }
+
+    .welcome-footnote {
+        font-size: 12px;
+    }
+
+    .welcome-actions {
+        margin-top: 14px;
+    }
+
+    .welcome-btn {
+        padding: 10px 16px;
+        font-size: 16px;
+    }
+
+    .welcome-btn-secondary {
+        padding: 10px 20px;
+        margin-right: 10px;
+    }
+
+    /* Окно диагностики */
+    .diag-box-container {
+        width: 92%;
+        height: 88%;
+    }
+
+    .diag-header {
+        padding: 10px 16px;
+    }
+
+    .diag-title {
+        font-size: 15px;
+    }
+
+    .diag-title svg {
+        width: 18px;
+        height: 18px;
+        margin-right: 8px;
+    }
+
+    .diag-textarea {
+        padding: 14px 16px;
+        font-size: 13px;
+        line-height: 1.45;
+    }
 }

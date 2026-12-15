@@ -14,7 +14,7 @@
     <div class="header">
         <div class="logo">
             Proxy<span>Tune</span>
-            <span class="version">v2.5.3</span>
+            <span class="version">v2.6.2</span>
             <span class="feature-badge">Поддержка Amnezia WG, подписок и JSON</span>
         </div>
 
@@ -146,7 +146,10 @@
                     <div class="server-item" data-slot="14" tabindex="0" style="display: none;">Пусто</div>
                     <div class="server-item" data-slot="15" tabindex="0" style="display: none;">Пусто</div>
                 </div>
-                <button class="clear-history" tabindex="0" style="display: none;">Очистить всю историю</button>
+                <div id="serverActionsRow" class="server-actions-row" style="display: none;">
+                    <button id="btnClearHistory" class="server-action-btn clear-history" tabindex="0">Очистить историю</button>
+                    <button id="btnRefreshSubs" class="server-action-btn refresh-subs" tabindex="0" style="display: none;">Обновить подписки</button>
+                </div>
             </div>
 
         </div>
@@ -192,7 +195,7 @@
 
             <ul class="welcome-list">
                 <li>Наличие <b>Root-прав</b> на телевизоре.</li>
-                <li>Версия операционной системы <b>webOS 4.0</b> или выше.</li>
+                <li>Версия операционной системы <b>webOS 3.x</b> или выше.</li>
                 <li><b>Смена DNS (рекомендуется):</b> в настройках сети ТВ замените DNS вашего провайдера на международный — <b>1.1.1.1</b> или <b>8.8.8.8</b>. Это необходимо для стабильного доступа и просмотра YouTube.</li>
             </ul>
 
@@ -337,6 +340,7 @@ window.isDiagOpen = false;
 window.isActionBlocked = false;
 window.actionBlockTimer = null;
 var isHandlingBack = false;
+var diagRequestSeq = 0;
 
 history.pushState(null, null, window.location.href);
 
@@ -598,7 +602,7 @@ document.addEventListener('keydown', function(event) {
 
 function closeTvWelcomeModal() {
     if (welcomeTimer) clearInterval(welcomeTimer);
-    localStorage.setItem(WELCOME_STORAGE_KEY, 'true');
+    try { localStorage.setItem(WELCOME_STORAGE_KEY, 'true'); } catch (e) {}
     var modal = document.getElementById('tvWelcomeModal');
     if (modal) modal.style.display = 'none';
     var btnToggle = document.getElementById('btnToggle');
@@ -606,7 +610,9 @@ function closeTvWelcomeModal() {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
-    if (!localStorage.getItem(WELCOME_STORAGE_KEY)) {
+    var seen = false;
+    try { seen = !!localStorage.getItem(WELCOME_STORAGE_KEY); } catch (e) {}
+    if (!seen) {
         var modal = document.getElementById('tvWelcomeModal');
         modal.style.display = 'flex';
         renderWelcomeSlide(0);
@@ -670,44 +676,19 @@ function applyRemoteConfig(config) {
     }
 }
 
-function fetchWithTimeout(url, ms) {
-    if (typeof AbortController !== 'undefined') {
-        var controller = new AbortController();
-        var timer = setTimeout(function() { controller.abort(); }, ms);
-        return fetch(url, { signal: controller.signal }).then(function(res) {
-            clearTimeout(timer);
-            return res;
-        }, function(err) {
-            clearTimeout(timer);
-            throw err;
-        });
-    }
-    return new Promise(function(resolve, reject) {
-        var done = false;
-        var timer = setTimeout(function() {
-            if (!done) { done = true; reject(new Error('Timeout')); }
-        }, ms);
-        fetch(url).then(function(res) {
-            if (!done) { done = true; clearTimeout(timer); resolve(res); }
-        }, function(err) {
-            if (!done) { done = true; clearTimeout(timer); reject(err); }
-        });
-    });
-}
-
 function fetchRemoteConfig() {
     var primaryUrl = 'https://raw.githubusercontent.com/sobolevcode/proxytune-promo/refs/heads/main/promo.json';
     var mirrorUrl = 'https://gitverse.ru/api/repos/SobolevCode/proxytune-promo/raw/branch/master/promo.json';
     var ts = '?t=' + new Date().getTime();
 
-    fetchWithTimeout(primaryUrl + ts, 4000)
+    ptFetch(primaryUrl + ts, { timeout: 4000 })
         .then(function(res) {
             if (!res.ok) throw new Error('GitHub недоступен');
             return res.json();
         })
         .catch(function() {
             console.log('GitHub не отвечает, переключаемся на Gitverse зеркало...');
-            return fetchWithTimeout(mirrorUrl + ts, 4000)
+            return ptFetch(mirrorUrl + ts, { timeout: 4000 })
                 .then(function(resMirror) {
                     if (!resMirror.ok) throw new Error('Gitverse недоступен');
                     return resMirror.json();
@@ -721,6 +702,97 @@ function fetchRemoteConfig() {
         });
 }
 
+function fetchTvInfoHeader(callback) {
+    var finished = false;
+    var done = function(text) {
+        if (finished) return;
+        finished = true;
+        callback(text || '');
+    };
+
+    try {
+        if (typeof webOS === 'undefined' || !webOS.service || !webOS.service.request) {
+            return done('');
+        }
+
+        var tvLines = [];
+        var netLines = [];
+        var pending = 2;
+
+        var checkDone = function() {
+            pending--;
+            if (pending <= 0) {
+                var all = tvLines.concat(netLines);
+                done(all.length > 0 ? ('--- TV INFO ---\n' + all.join('\n')) : '');
+            }
+        };
+
+        setTimeout(function() {
+            var all = tvLines.concat(netLines);
+            done(all.length > 0 ? ('--- TV INFO ---\n' + all.join('\n')) : '');
+        }, 1200);
+
+        webOS.service.request('luna://com.webos.service.tv.systemproperty', {
+            method: 'getSystemInfo',
+            parameters: { keys: ['modelName', 'sdkVersion', 'firmwareVersion'] },
+            onSuccess: function(res) {
+                if (res) {
+                    if (res.modelName) tvLines.push('Model: ' + res.modelName);
+                    if (res.sdkVersion) tvLines.push('webOS: ' + res.sdkVersion);
+                    if (res.firmwareVersion) tvLines.push('Firmware: ' + res.firmwareVersion);
+                }
+                checkDone();
+            },
+            onFailure: function() {
+                try {
+                    if (typeof webOS.deviceInfo === 'function') {
+                        webOS.deviceInfo(function(info) {
+                            if (info) {
+                                if (info.modelName) tvLines.push('Model: ' + info.modelName);
+                                if (info.sdkVersion) tvLines.push('webOS: ' + info.sdkVersion);
+                                if (info.version) tvLines.push('Firmware: ' + info.version);
+                            }
+                            checkDone();
+                        });
+                        return;
+                    }
+                } catch (e2) {}
+                checkDone();
+            }
+        });
+
+        webOS.service.request('luna://com.palm.connectionmanager', {
+            method: 'getStatus',
+            parameters: {},
+            onSuccess: function(res) {
+                if (res) {
+                    var active = null;
+                    var netType = '';
+                    if (res.wired && res.wired.state === 'connected') {
+                        active = res.wired;
+                        netType = 'Ethernet';
+                    } else if (res.wifi && res.wifi.state === 'connected') {
+                        active = res.wifi;
+                        netType = 'Wi-Fi';
+                    }
+                    if (active) {
+                        var dnsArr = [];
+                        if (active.dns1) dnsArr.push(active.dns1);
+                        if (active.dns2) dnsArr.push(active.dns2);
+                        netLines.push('Net: ' + netType + (dnsArr.length ? (' | DNS: ' + dnsArr.join(', ')) : ''));
+                    }
+                }
+                checkDone();
+            },
+            onFailure: function() {
+                checkDone();
+            }
+        });
+    } catch (e) {
+        done('');
+    }
+}
+
 function openDiagnosticsModal(e) {
     if (e) {
         e.preventDefault();
@@ -728,6 +800,8 @@ function openDiagnosticsModal(e) {
     }
 
     window.isDiagOpen = true;
+    diagRequestSeq++;
+    var reqId = diagRequestSeq;
 
     if (window.actionBlockTimer) clearTimeout(window.actionBlockTimer);
     window.isActionBlocked = false;
@@ -739,17 +813,35 @@ function openDiagnosticsModal(e) {
     modal.style.display = 'flex';
     logBox.value = 'Загрузка... Собираю логи из системы.\nПожалуйста, подождите 5-10 секунд...';
 
-    fetch('http://127.0.0.1:8888/run-diagnostics')
+    var tvHeader = '';
+    var serverLog = null;
+
+    var renderDiag = function() {
+        if (reqId !== diagRequestSeq || serverLog === null) return;
+        logBox.value = tvHeader ? (tvHeader + '\n\n' + serverLog) : serverLog;
+    };
+
+    fetchTvInfoHeader(function(headerText) {
+        if (reqId !== diagRequestSeq) return;
+        tvHeader = headerText;
+        renderDiag();
+    });
+
+    ptFetch('http://127.0.0.1:8888/run-diagnostics')
         .then(function(res) { return res.json(); })
         .then(function(data) {
-            if (data.success) {
-                logBox.value = data.log;
+            if (reqId !== diagRequestSeq) return;
+            if (data && data.success) {
+                serverLog = data.log;
             } else {
-                logBox.value = 'Ошибка сервера при сборе логов.';
+                serverLog = 'Ошибка сервера при сборе логов.';
             }
+            renderDiag();
         })
         .catch(function(err) {
-            logBox.value = 'Ошибка сети при обращении к серверу: ' + err;
+            if (reqId !== diagRequestSeq) return;
+            serverLog = 'Ошибка сети при обращении к серверу: ' + err;
+            renderDiag();
         });
 
     setTimeout(function() {

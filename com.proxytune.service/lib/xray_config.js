@@ -241,8 +241,13 @@ function generateXrayConfig(outbound, bindUplink, splitDomains) {
 
     var directOutbound = { protocol: 'freedom', tag: 'direct' };
     if (hasSplit) {
-        directOutbound.settings = { domainStrategy: 'UseIPv4' };
+        directOutbound.streamSettings = {
+            sockopt: {
+                domainStrategy: 'UseIPv4'
+            }
+        };
     }
+
     config.outbounds.push(directOutbound);
     config.outbounds.push({ protocol: 'blackhole', tag: 'block' });
     if (isSocksMode) {
